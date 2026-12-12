@@ -6,11 +6,13 @@ $baseDir = if ($env:DSH_HOME) { [IO.Path]::GetFullPath($env:DSH_HOME) } else { J
 $root = Join-Path $baseDir 'dsh-captions'
 $dest = Join-Path $root 'speaker-v1'
 if (Test-Path -LiteralPath $dest) {
-    if ((Test-Path -LiteralPath (Join-Path $dest 'ready')) -and (Test-Path -LiteralPath (Join-Path $dest 'Scripts\python.exe'))) {
-        Write-Output 'Speaker runtime already installed.'
-        exit 0
+    $missing = @('ready', 'Scripts\python.exe', 'speaker.onnx') | Where-Object {
+        $file = Get-Item -LiteralPath (Join-Path $dest $_) -ErrorAction SilentlyContinue
+        !($file -is [IO.FileInfo] -and $file.Length -gt 0)
     }
-    throw "Incomplete existing installation at $dest"
+    if ($missing) { throw "Incomplete installation at $dest. Missing or empty: $($missing -join ', ')" }
+    Write-Output 'Speaker runtime already installed.'
+    return
 }
 & $Python -I -c "import sys,struct; sys.exit(0 if sys.version_info[:2]==(3,12) and struct.calcsize('P')==8 else 1)"
 if ($LASTEXITCODE -ne 0) { throw 'Select a 64-bit Python 3.12 interpreter with -Python.' }

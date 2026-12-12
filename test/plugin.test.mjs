@@ -171,12 +171,62 @@ describe("1. lib/defaults.js — sanitization, export, persistence", () => {
     assert.match(txtOut, /\[\d{2}:\d{2}:\d{2}\] Only source line\./);
   });
 
+  it("reports component readiness without printing the prompt or term text", async () => {
+    const root = path.join(tmpHome, "cli");
+    const runtime = path.join(root, "dsh-captions");
+    fs.mkdirSync(runtime, { recursive: true });
+    fs.writeFileSync(path.join(runtime, "settings.json"), JSON.stringify({
+      glossary: [{ scope: "*", language: "zh-CN", source: "private-term", target: "private-target" }],
+      customPrompt: "private-prompt"
+    }));
+    const cli = fileURLToPath(new URL("../bin/dsh-scribe.js", import.meta.url));
+    const { stdout } = await promisify(execFile)(process.execPath, [cli, "status"],
+      { env: { ...process.env, DSH_HOME: root }, windowsHide: true });
+    assert.doesNotMatch(stdout, /private-/);
+    const data = JSON.parse(stdout);
+    assert.equal(data.settings.hasCustomPrompt, true);
+    assert.equal(data.settings.glossaryCount, 1);
+    assert.equal(data.runtime.speakerReady, false);
+    assert.equal(data.runtime.appAudioReady, false);
+  });
+
+  it("both setup scripts reject missing or empty assets despite ready markers", {
+    skip: process.platform !== "win32" && "Requires Windows PowerShell"
+  }, async () => {
+    const root = path.join(tmpHome, "install-check");
+    const runtime = path.join(root, "dsh-captions");
+    const env = { ...process.env, DSH_HOME: root };
+    const run = (file, ...args) => promisify(execFile)(file, args, { env, windowsHide: true, timeout: 15000 });
+    const setup = name => run("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+      "-File", fileURLToPath(new URL(`../bin/setup-${name}.ps1`, import.meta.url)));
+    const status = async () => JSON.parse((await run(process.execPath,
+      fileURLToPath(new URL("../bin/dsh-scribe.js", import.meta.url)), "status")).stdout).runtime;
+    const touch = (name, data = "1") => {
+      const file = path.join(runtime, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, data);
+    };
+    for (const file of ["speaker-v1/ready", "speaker-v1/Scripts/python.exe", "speech-v1/ready", "speech-v1/tokens.txt"]) touch(file);
+    touch("speech-v1/model.int8.onnx", "");
+    await assert.rejects(setup("speakers"), /speaker\.onnx/);
+    await assert.rejects(setup("app-audio"), /model\.int8\.onnx/);
+    const incomplete = await status();
+    assert.equal(incomplete.speakerReady, false);
+    assert.equal(incomplete.appAudioReady, false);
+    touch("speaker-v1/speaker.onnx");
+    touch("speech-v1/model.int8.onnx");
+    for (const name of ["speakers", "app-audio"]) assert.match((await setup(name)).stdout, /already installed/);
+    const complete = await status();
+    assert.equal(complete.speakerReady, true);
+    assert.equal(complete.appAudioReady, true);
+  });
+
   it("recovers from corrupt settings.json and cleans up temp files on saveSettings", () => {
     const settingsPath = getSettingsFilePath();
     fs.mkdirSync(getRuntimeDir(), { recursive: true });
     fs.writeFileSync(settingsPath, "{not-valid-json", "utf8");
     const recovered = loadSettings();
-    assert.deepEqual(recovered, { ...DEFAULT_SETTINGS });
+    assert.deepEqual(recovered, { ...DEFAULT_SETTINGS, captionAudioSource: "", meetingAudioSource: "" });
 
     const saved = saveSettings({ fontSize: 24, overlayX: -800 });
     assert.equal(saved.fontSize, 24);
@@ -2168,6 +2218,11 @@ try {
       const lockedBuild = await ensureOverlayExecutable({ force: true });
       assert.equal(lockedBuild.rebuilt, false);
       assert.equal(lockedBuild.pendingRestart, true);
+      const other = new NativeOverlayController();
+      try {
+        await assert.rejects(other.start(DEFAULT_SETTINGS), { status: 409 });
+        assert.equal(other.isRunning, false);
+      } finally { await other.stop(); }
       assert.deepEqual(JSON.parse(fs.readFileSync(metaPath, "utf8")), sentinel);
       const leftoverNewExe = fs.readdirSync(getRuntimeDir()).filter((f) => f.endsWith(".new.exe"));
       assert.equal(leftoverNewExe.length, 0);
@@ -2607,6 +2662,61 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       await click("删除记录");
       await click("确认永久删除");
       assert.equal((await host.invokeApi("GET", "/meetings")).data.items.length, 0);
+    } finally { ui.unmount(); }
+  });
+
+  it("switches models with pending effort and adjusts meeting summaries independently", async () => {
+    const local = { provider: "local", name: "Example", id: "example",
+      reasoning: { efforts: [{ id: "low" }, { id: "high" }] } };
+    const fixed = { provider: "local", name: "Fixed", id: "fixed" };
+    const detail = { id: "sample", title: "Meeting", count: 1, entries: [], calls: 1, startedAt: 10 };
+    const data = {
+      ok: true, settings: { ...DEFAULT_SETTINGS, translationEnabled: true }, languages: [],
+      catalog: { providers: [{ id: "local", name: "Local", models: [local, fixed] }], flatModels: [local, fixed] },
+      status: { running: false, activeRoute: { provider: "local", model: local.id, reasoning: local.reasoning } },
+      meeting: { revision: 1, summaryEffortSupported: true }, items: [detail], detail, history: []
+    };
+    const sent = [];
+    const ui = mountClientHarness(async (url, opts) => {
+      if (opts?.body && !url.endsWith("/theme")) {
+        const patch = JSON.parse(opts.body);
+        sent.push(patch);
+        if (url.endsWith("/settings")) Object.assign(data.settings, patch);
+      }
+      return { ok: true, json: async () => structuredClone(data) };
+    });
+    const control = label => ui.findAll(n => n.props?.["aria-label"] === label)[0];
+    const button = label => ui.findAll(n => n.type === "button" && ui.getText(n) === label)[0];
+    const change = (label, value) => control(label).props.onChange({ target: { value } });
+    try {
+      await ui.flush();
+      change("思考强度", "2");
+      change("翻译模型", "local:::example");
+      await new Promise(resolve => setTimeout(resolve, 130));
+      await ui.flush();
+      assert.deepEqual(sent, [{ modelMode: "manual", provider: "local", model: "example", reasoningEffort: "low" }]);
+      button("会议记录").props.onClick();
+      await ui.flush();
+      assert.equal(ui.findAll(n => n.props?.className === "dcap-model-effort").length, 1);
+      change("总结思考强度", "3");
+      await ui.flush();
+      assert.equal(control("总结思考强度").props["aria-valuetext"], "High");
+      button("生成会议总结").props.onClick();
+      await ui.flush();
+      assert.equal(sent.at(-1).action, "summarize");
+      assert.equal(sent.at(-1).reasoningEffort, "high");
+      assert.equal(data.settings.reasoningEffort, "low");
+      change("总结模型", JSON.stringify(["local", "fixed"]));
+      await ui.flush();
+      assert.equal(control("总结思考强度"), undefined);
+      change("总结模型", "");
+      await ui.flush();
+      assert.equal(button("生成会议总结").props.disabled, true);
+      change("总结模型", JSON.stringify(["local", "example"]));
+      ui.eventSources[0].emit("meeting", { revision: 2 });
+      await ui.flush();
+      assert.equal(control("总结思考强度"), undefined);
+      assert.match(ui.getText(ui.getTree()), /重启 DSH 服务即可调整总结强度/);
     } finally { ui.unmount(); }
   });
 

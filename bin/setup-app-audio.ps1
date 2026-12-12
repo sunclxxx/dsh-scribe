@@ -5,10 +5,21 @@ $ProgressPreference = 'SilentlyContinue'
 $baseDir = if ($env:DSH_HOME) { [IO.Path]::GetFullPath($env:DSH_HOME) } else { Join-Path $HOME '.dsh' }
 $root = Join-Path $baseDir 'dsh-captions'
 $engine = Join-Path $root 'speaker-v1\Scripts\python.exe'
-if (!(Test-Path -LiteralPath $engine)) { & (Join-Path $PSScriptRoot 'setup-speakers.ps1') -Python $Python }
+$interpreter = Get-Item -LiteralPath $engine -ErrorAction SilentlyContinue
+$marker = Get-Item -LiteralPath (Join-Path $root 'speaker-v1\ready') -ErrorAction SilentlyContinue
+if (!($interpreter -is [IO.FileInfo] -and $interpreter.Length -gt 0 -and $marker -is [IO.FileInfo] -and $marker.Length -gt 0)) {
+    & (Join-Path $PSScriptRoot 'setup-speakers.ps1') -Python $Python
+}
 $dest = Join-Path $root 'speech-v1'
-if (Test-Path -LiteralPath (Join-Path $dest 'ready')) { Write-Output 'Application audio runtime already installed.'; return }
-if (Test-Path -LiteralPath $dest) { throw "Incomplete existing installation at $dest" }
+if (Test-Path -LiteralPath $dest) {
+    $missing = @('ready', 'model.int8.onnx', 'tokens.txt') | Where-Object {
+        $file = Get-Item -LiteralPath (Join-Path $dest $_) -ErrorAction SilentlyContinue
+        !($file -is [IO.FileInfo] -and $file.Length -gt 0)
+    }
+    if ($missing) { throw "Incomplete installation at $dest. Missing or empty: $($missing -join ', ')" }
+    Write-Output 'Application audio runtime already installed.'
+    return
+}
 $name = 'sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17'
 $stageName = '.speech-install-' + [guid]::NewGuid().ToString('N')
 $stage = Join-Path $root $stageName

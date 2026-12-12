@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { appAudioInstalled } from "../lib/app-audio.js";
+import { speakerInstalled } from "../lib/meeting-runtime.js";
 import { loadSettings } from "../lib/defaults.js";
 import { ensureOverlayExecutable, getRuntimeStatus } from "../lib/runtime-builder.js";
 
@@ -24,7 +26,7 @@ async function main() {
   if (cmd === "build") {
     const res = await ensureOverlayExecutable({ force: true });
     if (res.pendingRestart) {
-      console.warn(`Compiled update skipped swap (DshCaptions.exe is currently running). Stop captions first, then rebuild: ${res.exePath}`);
+      console.warn(`Compiled update skipped swap (DshCaptions.exe is currently running). Stop captions, meeting notes and meeting prompts first, then rebuild: ${res.exePath}`);
       process.exitCode = 2;
     } else {
       console.log(`Built desktop overlay executable: ${res.exePath}`);
@@ -33,11 +35,12 @@ async function main() {
   }
 
   if (cmd === "status") {
+    const { customPrompt, glossary, ...settings } = loadSettings();
     console.log(
       JSON.stringify(
         {
-          runtime: getRuntimeStatus(),
-          settings: loadSettings()
+          runtime: { ...getRuntimeStatus(), speakerReady: speakerInstalled(), appAudioReady: appAudioInstalled() },
+          settings: { ...settings, hasCustomPrompt: Boolean(customPrompt), glossaryCount: glossary.length }
         },
         null,
         2

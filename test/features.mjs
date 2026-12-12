@@ -220,6 +220,10 @@ test("standby has no tray registration, and closing captions keeps detection ali
   await toggle({ target: "captions", enabled: true });
   assert.ok((await state()).captionsVisible);
   assert.deepEqual(Object.keys(JSON.parse(watcher.config)).sort(), ["active", "monitor", "notice", "theme"]);
+  await configure({ meetingAudioSource: "WeMeetApp.exe" });
+  assert.match(JSON.parse(watcher.config).notice, /腾讯会议/);
+  await configure({ meetingAudioSource: "system" });
+  assert.match(JSON.parse(watcher.config).notice, /系统混音/);
   bar._handleMessage({ type: "request_stop" });
   await tick();
   assert.equal((await state()).mode, "background");
@@ -311,9 +315,45 @@ test("application sources are executable names and text weights are independent"
   const isolated = sanitizeSettings({ captionAudioSource: "Chrome.EXE", meetingAudioSource: "WeMeetApp.exe" });
   assert.equal(isolated.captionAudioSource, "chrome");
   assert.equal(isolated.meetingAudioSource, "wemeetapp");
-  for (const bad of ["../other.exe", "name --arg", "?", "name/", "", "." + "a".repeat(80)]) {
+  for (const bad of ["../other.exe", "name --arg", "?", "name/", "", "system.exe", "system.exe.exe", "." + "a".repeat(80)]) {
     assert.equal(sanitizeSettings({ meetingAudioSource: bad }, isolated).meetingAudioSource, "wemeetapp");
   }
+});
+
+test("invalid saved app names block capture until corrected, malformed API patches never widen the audio source", async t => {
+  const file = path.join(getRuntimeDir(), "settings.json");
+  fs.writeFileSync(file, JSON.stringify({ meetingAudioSource: "bad/app", captionAudioSource: "system.exe" }));
+  const host = createHostHarness();
+  t.after(async () => { await host.cleanup(); saveSettings(DEFAULT_SETTINGS); });
+  let starts = 0;
+  t.mock.method(NativeOverlayController.prototype, "start", async () => { starts++; });
+  assert.equal((await host.invokeApi("POST", "/meetings", { action: "start" })).status, 409);
+  assert.equal((await host.invokeApi("POST", "/toggle", { target: "captions", enabled: true })).status, 409);
+  assert.equal(starts, 0);
+  const patch = body => host.invokeApi("POST", "/settings", body);
+  assert.equal((await patch({ meetingAudioSource: "chrome.exe" })).status, 200);
+  for (const bad of ["system.exe", "system.exe.exe", null, "x/y", ""]) {
+    assert.equal((await patch({ meetingAudioSource: bad })).status, 400);
+    assert.equal(loadSettings().meetingAudioSource, "chrome");
+  }
+  assert.equal(loadSettings().captionAudioSource, "");
+  assert.equal((await patch({ captionAudioSource: "system" })).status, 200);
+  assert.equal(loadSettings().captionAudioSource, "system");
+});
+
+test("desktop shutdown drains final app speech before closing the caption history", async t => {
+  t.mock.method(AppAudio.prototype, "start", function () { this.status = "ready"; });
+  t.mock.method(AppAudio.prototype, "stop", async function (flush) {
+    if (flush && this.status === "ready") {
+      await tick();
+      this.phrase({ sourceText: "Last words", createdAt: Date.now(), startedAt: Date.now() });
+    }
+    this.status = "off";
+  });
+  const host = await startCaptionHarness(t, { captionAudioSource: "chrome", translationEnabled: false });
+  assert.equal((await host.invokeApi("POST", "/toggle", { enabled: false })).status, 200);
+  assert.deepEqual((await host.state()).history.map(e => e.sourceText), ["Last words"]);
+  saveSettings(DEFAULT_SETTINGS);
 });
 
 test("dual app sources isolate pending phrases, speaker labels, translations, context, SSE and archives", async t => {
@@ -531,6 +571,73 @@ test("meetings exclude older captions and tests, flush the last phrase and outli
   } finally { await other.cleanup(); }
 });
 
+test("closing the caption bar preserves running and queued translations in a finished meeting", async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const calls = [];
+  const host = await startCaptionHarness(t, { translateLiveDraft: false, prioritizeLive: false, speakerRecognition: false },
+    answer(async (text, options) => {
+      calls.push(options.signal);
+      await gate;
+      return "译文" + calls.length;
+    }));
+  const post = body => host.invokeApi("POST", "/meetings", body);
+  const id = (await post({ action: "start" })).data.id;
+  host.caption("First sentence of the meeting. Second sentence of the meeting.");
+  await post({ action: "stop", id });
+  await tick();
+  assert.equal(calls.length, 1);
+  await host.invokeApi("POST", "/toggle", { target: "captions", enabled: false });
+  release();
+  await tick();
+  assert.equal(calls[0].aborted, false);
+  const { data: { detail } } = await host.invokeApi("GET", "/meetings?id=" + id);
+  assert.deepEqual(detail.entries.map(e => e.translatedText), ["译文1", "译文2"]);
+  assert.equal((await host.state()).history.length, 0);
+});
+
+test("deleting an ended meeting cancels its pending requests and never recreates the log", async t => {
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  const calls = [];
+  const host = await startCaptionHarness(t, { translateLiveDraft: false, prioritizeLive: false, speakerRecognition: false },
+    answer(async (text, options) => {
+      calls.push(options.signal);
+      await gate;
+      return "结果";
+    }));
+  const post = body => host.invokeApi("POST", "/meetings", body);
+  const id = (await post({ action: "start" })).data.id;
+  host.caption("First meeting line. More details follow.");
+  await post({ action: "stop", id });
+  await tick();
+  assert.equal(calls.length, 1);
+  assert.equal((await post({ action: "delete", id, confirm: true })).status, 200);
+  release();
+  await tick();
+  assert.equal(calls[0].aborted, true);
+  assert.equal(calls.length, 1);
+  assert.equal(fs.existsSync(path.join(getRuntimeDir(), "meetings", id + ".jsonl")), false);
+  assert.equal((await host.invokeApi("POST", "/test-translate", { text: "Check captions" })).status, 200);
+});
+
+test("summary validates the selected model effort before sending and leaves translation preferences intact", async t => {
+  const host = await startCaptionHarness(t, { translationEnabled: false, reasoningEffort: "low", speakerRecognition: false });
+  const post = body => host.invokeApi("POST", "/meetings", body);
+  const id = (await post({ action: "start" })).data.id;
+  host.caption("Discuss the schedule.");
+  await post({ action: "stop", id });
+  const generate = reasoningEffort => post({ action: "summarize", id, ...model, reasoningEffort });
+  assert.equal((await generate("nonexistent")).status, 400);
+  assert.equal(host.recordedCalls.length, 0);
+  assert.equal((await generate("high")).status, 200);
+  await tick();
+  assert.equal(host.recordedCalls[0].reasoningEffort, "high");
+  assert.equal((await host.state()).settings.reasoningEffort, "low");
+  const { data: { detail } } = await host.invokeApi("GET", "/meetings?id=" + id);
+  assert.equal(detail.summary.reasoningEffort, "high");
+});
+
 test("saves late translations, excludes injected test captions and only sends meeting source on explicit summary", async (t) => {
   const inputs = [];
   const host = await startCaptionHarness(t, { translateLiveDraft: false, customPrompt: "private tone" }, answer((text, options) => {
@@ -564,10 +671,19 @@ test("saves late translations, excludes injected test captions and only sends me
 test("long transcripts fan out and merge, cancellation preserves previous notes, damage leaves readable lines", async () => {
   let calls = 0;
   let hold = false;
-  const { llm } = createMockLlm(answer(() => {
-    calls++;
-    return hold ? new Promise(() => {}) : "notes " + calls;
-  }));
+  const efforts = [];
+  const { llm } = createMockLlm();
+  const prepare = llm.prepareCall.bind(llm);
+  llm.prepareCall = async (...args) => {
+    const { config } = await prepare(...args);
+    return { config, async *stream(options) {
+      efforts.push(options.reasoningEffort);
+      calls++;
+      if (hold) await new Promise(() => {});
+      yield { type: "text-delta", text: "notes " + calls };
+      yield { type: "finish", reason: { kind: "stop" } };
+    } };
+  };
   const catalog = await discoverDshModels({ llm });
   const book = new MeetingBook({ llm }, () => {});
   const id = book.start("Long session");
@@ -575,9 +691,10 @@ test("long transcripts fan out and merge, cancellation preserves previous notes,
   book.stop();
   const amount = book.read(id).calls;
   assert.ok(amount >= 4);
-  book.generate(id, catalog, model, "zh-CN");
+  book.generate(id, catalog, { ...model, reasoningEffort: "high" }, "zh-CN");
   await book.task;
   assert.equal(calls, amount);
+  assert.deepEqual(efforts, Array(amount).fill("high"));
   assert.equal(book.read(id).summary.text, "notes " + amount);
   hold = true;
   book.generate(id, catalog, model, "zh-CN");
