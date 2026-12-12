@@ -14,6 +14,16 @@ function Invoke-PanelClick($panel, [string]$property) {
     $panel.GetType().GetMethod('OnMouseDown',$private).Invoke($panel,@($e))
     $panel.GetType().GetMethod('OnMouseUp',$private).Invoke($panel,@($e))
 }
+$themeType = $asm.GetType('DshCaptions.ScribeTheme', $true)
+foreach ($night in @($false,$true)) {
+    $skin = $themeType.GetMethod('For').Invoke($null,@($night))
+    foreach ($f in $themeType.GetFields()) {
+        if ($f.FieldType -ne [Drawing.Color]) { continue }
+        $col = $f.GetValue($skin)
+        Assert-WindowCondition ($col.R -eq $col.G -and $col.G -eq $col.B) "Color outside neutral palette: $($f.Name)"
+    }
+    Assert-WindowCondition ([Math]::Abs([int]$skin.Accent.R - $skin.OnAccent.R) -gt 210) 'Insufficient primary button contrast'
+}
 $render = $type.GetMethod('RenderLayered')
 $watch = $asm.GetType('DshCaptions.MeetingWatch', $true)
 $detect = $watch.GetMethod('LooksLikeMeeting',[Reflection.BindingFlags]'Static,NonPublic')
@@ -90,7 +100,7 @@ try {
     $frameField = $panel.GetType().BaseType.GetField('_surface', $private)
     $frame = $frameField.GetValue($panel)
     Assert-WindowCondition ($panel.Opacity -eq 1 -and $frame.GetPixel(9,105).A -in 180..182) 'Backdrop alpha was not applied independently'
-    $ink = [Drawing.Color]::FromArgb(22,35,56).ToArgb()
+    $ink = $themeType.GetMethod('For').Invoke($null,@($false)).Ink.ToArgb()
     $glyphs = @()
     foreach ($y in 80..145) {
         foreach ($x in 20..160) {
@@ -138,6 +148,26 @@ try {
         $hover.SetValue($form,($i % 2 -eq 1))
         $render.Invoke($form,@($false))
         if ($i -eq 1) {
+            $type.GetMethod('HandleButtonClick',$private).Invoke($form,@('settings'))
+            [Windows.Forms.Application]::DoEvents()
+            $quick = Get-OverlayField '_popup'
+            Assert-WindowCondition ($quick.Visible -and $quick.Height -lt $quick.Width * 1.2) 'Oversized quick settings'
+            $pages = $quick.GetType().GetField('_cards',$private).GetValue($quick)
+            $location = $quick.Location
+            foreach ($page in 0,1,2,0) {
+                $tab = $quick.Controls["section-$page"]
+                $tab.GetType().GetMethod('OnClick',$private).Invoke($tab,@([EventArgs]::Empty))
+                [Windows.Forms.Application]::DoEvents()
+                $visible = @($pages | Where-Object { $_.Visible })
+                Assert-WindowCondition ($visible.Count -eq 1 -and $pages[$page].Visible) "Wrong page $page"
+                Assert-WindowCondition ($quick.Location -eq $location) 'Tabs moved the settings popup'
+                foreach ($control in $pages[$page].Controls) {
+                    Assert-WindowCondition ($pages[$page].ClientRectangle.Contains($control.Bounds)) "Clipped quick setting $($control.Name)"
+                }
+            }
+            $quick.Close()
+            $hover.SetValue($form,$true)
+            $render.Invoke($form,@($true))
             $buttons = Get-OverlayField '_toolbarBtns'
             $meetingButton = $buttons | Where-Object id -eq 'meeting'
             Assert-WindowCondition ($null -ne $meetingButton -and $meetingButton.rect.Width -gt 50) 'No meeting shortcut'

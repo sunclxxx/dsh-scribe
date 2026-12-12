@@ -525,11 +525,11 @@ namespace DshCaptions
         public int fontSize = 21;
         public double secondaryFontScale = 0.74;
         public int opacity = 84;
-        public int overlayWidth = 860;
+        public int overlayWidth = 720;
         public int maxLines = 2;
         public int overlayX = -1;
         public int overlayY = -1;
-        public int meetingWidth = 388, meetingHeight = 280, meetingX = -1, meetingY = -1;
+        public int meetingWidth = 360, meetingHeight = 256, meetingX = -1, meetingY = -1;
         public int meetingFontSize = 14, meetingOpacity = 96;
         public string meetingFontFamily = "auto", meetingTheme = "dsh", meetingDisplayMode = "bilingual-source-first";
 
@@ -1318,39 +1318,36 @@ namespace DshCaptions
         public static ScribeTheme For(bool dark) { return dark ? Night : Light; }
         public readonly bool Dark;
         public readonly Color Canvas, Surface, Field, Hover, Border, Divider, Ink, Secondary, Muted,
-            Accent, AccentHover, AccentText, Tint, Danger, DangerTint, Success, Track;
+            Accent, OnAccent, AccentHover, AccentText, Tint, Track;
+
+        public static Color Gray(int value) { return Color.FromArgb(value, value, value); }
 
         private ScribeTheme(bool dark)
         {
             Dark = dark;
-            Canvas = dark ? Color.FromArgb(17, 23, 34) : Color.FromArgb(243, 246, 251);
-            Surface = dark ? Color.FromArgb(25, 33, 48) : Color.White;
-            Field = dark ? Color.FromArgb(35, 46, 65) : Color.FromArgb(244, 247, 252);
-            Hover = dark ? Color.FromArgb(47, 62, 86) : Color.FromArgb(229, 237, 249);
-            Border = dark ? Color.FromArgb(59, 74, 98) : Color.FromArgb(214, 223, 237);
-            Divider = dark ? Color.FromArgb(46, 59, 80) : Color.FromArgb(229, 235, 244);
-            Ink = dark ? Color.FromArgb(243, 247, 255) : Color.FromArgb(22, 35, 56);
-            Secondary = dark ? Color.FromArgb(197, 211, 233) : Color.FromArgb(65, 83, 110);
-            Muted = dark ? Color.FromArgb(170, 188, 214) : Color.FromArgb(85, 104, 133);
-            Accent = Color.FromArgb(43, 94, 214);
-            AccentHover = dark ? Color.FromArgb(63, 117, 246) : Color.FromArgb(31, 74, 181);
-            AccentText = dark ? Color.FromArgb(150, 193, 255) : Color.FromArgb(31, 78, 183);
-            Tint = dark ? Color.FromArgb(35, 59, 99) : Color.FromArgb(231, 239, 255);
-            Danger = dark ? Color.FromArgb(255, 166, 167) : Color.FromArgb(175, 44, 63);
-            DangerTint = dark ? Color.FromArgb(80, 40, 54) : Color.FromArgb(255, 235, 238);
-            Success = dark ? Color.FromArgb(77, 221, 184) : Color.FromArgb(0, 140, 106);
-            Track = dark ? Color.FromArgb(70, 86, 111) : Color.FromArgb(193, 205, 224);
+            Canvas = Gray(dark ? 19 : 249);
+            Surface = Gray(dark ? 24 : 255);
+            Field = Gray(dark ? 35 : 248);
+            Hover = Gray(dark ? 51 : 237);
+            Border = Gray(dark ? 61 : 223);
+            Divider = Gray(dark ? 46 : 235);
+            Ink = Gray(dark ? 247 : 22);
+            Secondary = Gray(dark ? 203 : 71);
+            Muted = Gray(dark ? 165 : 100);
+            Accent = Ink;
+            OnAccent = Gray(dark ? 17 : 255);
+            AccentHover = Gray(dark ? 219 : 52);
+            AccentText = Ink;
+            Tint = Gray(dark ? 47 : 240);
+            Track = Gray(dark ? 82 : 195);
         }
 
         public void Panel(Graphics g, RectangleF rect, float dpi, int opacity, bool cinema)
         {
-            // Only the background brush uses opacity. The compositor receives the entire bitmap at 100%.
             int alpha = Math.Max(51, Math.Min(255, (int)Math.Round(opacity * 255.0 / 100)));
-            Color start = cinema ? Color.FromArgb(17, 23, 35) : Surface;
-            Color end = cinema ? Color.FromArgb(10, 15, 24) : Dark ? Color.FromArgb(21, 29, 43) : Color.FromArgb(247, 250, 255);
-            using (var path = UiDraw.CreateRounded(rect, 16 * dpi))
-            using (var fill = new LinearGradientBrush(rect, Color.FromArgb(alpha, start), Color.FromArgb(alpha, end), LinearGradientMode.Vertical))
-            using (var rim = new Pen(Color.FromArgb(Dark ? 60 : 45, Dark ? Color.White : Secondary), Math.Max(1f, dpi)))
+            using (var path = UiDraw.CreateRounded(rect, 12 * dpi))
+            using (var fill = new SolidBrush(Color.FromArgb(alpha, cinema ? Gray(15) : Surface)))
+            using (var rim = new Pen(Color.FromArgb(Dark ? 49 : 37, Ink), Math.Max(1f, dpi)))
             {
                 g.FillPath(fill, path);
                 g.DrawPath(rim, path);
@@ -1359,7 +1356,7 @@ namespace DshCaptions
 
         public static void Button(Graphics g, RectangleF rect, float dpi, Font font, string caption, Color fill, Color ink)
         {
-            using (var shape = UiDraw.CreateRounded(rect, 8 * dpi))
+            using (var shape = UiDraw.CreateRounded(rect, 6 * dpi))
             using (var bg = new SolidBrush(fill))
             using (var text = new SolidBrush(ink))
             using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
@@ -1644,9 +1641,9 @@ namespace DshCaptions
     /// </summary>
     internal sealed class DshCardPanel : Panel
     {
-        public Color CardBg = Color.FromArgb(26, 26, 30);
-        public Color CardBorder = Color.FromArgb(44, 44, 52);
-        public Color DividerColor = Color.FromArgb(37, 37, 44);
+        public Color CardBg = ScribeTheme.Gray(26);
+        public Color CardBorder = ScribeTheme.Gray(44);
+        public Color DividerColor = ScribeTheme.Gray(37);
         public float Radius = 10f;
         public readonly List<int> DividerYs = new List<int>();
 
@@ -1695,13 +1692,13 @@ namespace DshCaptions
         private bool _hovered = false;
         public bool Dark = true;
         public bool RightAligned = true;
-        public Color TrackOffColor = Color.FromArgb(52, 52, 60);
-        public Color TrackOnColor = Color.FromArgb(244, 244, 246);
+        public Color TrackOffColor = ScribeTheme.Gray(52);
+        public Color TrackOnColor = ScribeTheme.Gray(244);
         public Color ThumbOffColor = Color.White;
-        public Color ThumbOnColor = Color.FromArgb(13, 13, 15);
-        public Color TextColor = Color.FromArgb(244, 244, 246);
-        public Color MutedColor = Color.FromArgb(152, 152, 166);
-        public Color FocusColor = Color.FromArgb(161, 161, 170);
+        public Color ThumbOnColor = ScribeTheme.Gray(13);
+        public Color TextColor = ScribeTheme.Gray(244);
+        public Color MutedColor = ScribeTheme.Gray(152);
+        public Color FocusColor = ScribeTheme.Gray(161);
         public float DpiScale = 1.0f;
 
         public event EventHandler CheckedChanged;
@@ -1765,17 +1762,17 @@ namespace DshCaptions
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
-            float pillW = (float)Math.Round(34f * DpiScale);
-            float pillH = (float)Math.Round(19f * DpiScale);
+            float pillW = (float)Math.Round(30f * DpiScale);
+            float pillH = (float)Math.Round(17f * DpiScale);
             float py = (Height - pillH) * 0.5f;
             float px = RightAligned ? (Width - pillW - 1.5f) : 1.5f;
 
             Color trackBg;
             if (!Enabled)
             {
-                trackBg = Dark ? Color.FromArgb(38, 38, 44) : Color.FromArgb(228, 228, 234);
+                trackBg = Dark ? ScribeTheme.Gray(38) : ScribeTheme.Gray(228);
             }
             else if (_checked)
             {
@@ -1786,7 +1783,7 @@ namespace DshCaptions
             else
             {
                 trackBg = _hovered
-                    ? (Dark ? Color.FromArgb(68, 68, 78) : Color.FromArgb(196, 196, 206))
+                    ? (Dark ? ScribeTheme.Gray(68) : ScribeTheme.Gray(196))
                     : TrackOffColor;
             }
 
@@ -1812,7 +1809,7 @@ namespace DshCaptions
             float tx = _checked ? (px + pillW - thumbSz - inset) : (px + inset);
             float ty = py + inset;
             Color thumbCol = !Enabled
-                ? (Dark ? Color.FromArgb(110, 110, 120) : Color.FromArgb(190, 190, 198))
+                ? (Dark ? ScribeTheme.Gray(110) : ScribeTheme.Gray(190))
                 : (_checked ? ThumbOnColor : ThumbOffColor);
             using (var thb = new SolidBrush(thumbCol))
             {
@@ -1840,11 +1837,11 @@ namespace DshCaptions
         private bool _hovered = false;
 
         public bool Dark = true;
-        public Color TrackColor = Color.FromArgb(48, 48, 56);
-        public Color FillColor = Color.FromArgb(244, 244, 246);
+        public Color TrackColor = ScribeTheme.Gray(48);
+        public Color FillColor = ScribeTheme.Gray(244);
         public Color ThumbColor = Color.FromArgb(255, 255, 255);
-        public Color ThumbBorderColor = Color.FromArgb(24, 24, 28);
-        public Color FocusColor = Color.FromArgb(161, 161, 170);
+        public Color ThumbBorderColor = ScribeTheme.Gray(24);
+        public Color FocusColor = ScribeTheme.Gray(161);
         public float DpiScale = 1.0f;
 
         public event EventHandler ValueChanged;
@@ -1971,7 +1968,7 @@ namespace DshCaptions
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             float pad = (float)Math.Round(7f * DpiScale);
-            float trackH = Math.Max(3.5f, (float)Math.Round(4f * DpiScale));
+            float trackH = Math.Max(2.5f, (float)Math.Round(3f * DpiScale));
             float cy = Height * 0.5f;
             float usable = Math.Max(10f, Width - pad * 2f);
             float ratio = _max > _min ? (float)(_val - _min) / (_max - _min) : 0f;
@@ -2026,11 +2023,11 @@ namespace DshCaptions
     {
         private bool _hovered = false;
         private bool _pressed = false;
-        public Color SurfaceColor = Color.FromArgb(34, 34, 40);
-        public Color HoverColor = Color.FromArgb(44, 44, 52);
-        public Color BorderColor = Color.FromArgb(50, 50, 59);
-        public Color FocusColor = Color.FromArgb(161, 161, 170);
-        public Color TextColor = Color.FromArgb(244, 244, 246);
+        public Color SurfaceColor = ScribeTheme.Gray(34);
+        public Color HoverColor = ScribeTheme.Gray(44);
+        public Color BorderColor = ScribeTheme.Gray(50);
+        public Color FocusColor = ScribeTheme.Gray(161);
+        public Color TextColor = ScribeTheme.Gray(244);
         public bool DrawBorder = true;
         public string VectorIcon = ""; // "", "refresh", "close"
         public float DpiScale = 1.0f;
@@ -2070,10 +2067,10 @@ namespace DshCaptions
         {
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
             var rect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float rad = (float)Math.Round(7f * DpiScale);
+            float rad = (float)Math.Round(6f * DpiScale);
             Color fill = (_hovered || _pressed) ? HoverColor : SurfaceColor;
 
             using (var path = UiDraw.CreateRounded(rect, rad))
@@ -2112,13 +2109,13 @@ namespace DshCaptions
     internal sealed class DshDarkComboBox : ComboBox
     {
         private bool _hovered = false;
-        public Color OuterBgColor = Color.FromArgb(26, 26, 30);
-        public Color SurfaceColor = Color.FromArgb(34, 34, 39);
-        public Color HoverColor = Color.FromArgb(44, 44, 51);
-        public Color BorderColor = Color.FromArgb(50, 50, 59);
-        public Color FocusColor = Color.FromArgb(161, 161, 170);
-        public Color TextColor = Color.FromArgb(244, 244, 246);
-        public Color MutedColor = Color.FromArgb(152, 152, 166);
+        public Color OuterBgColor = ScribeTheme.Gray(26);
+        public Color SurfaceColor = ScribeTheme.Gray(34);
+        public Color HoverColor = ScribeTheme.Gray(44);
+        public Color BorderColor = ScribeTheme.Gray(50);
+        public Color FocusColor = ScribeTheme.Gray(161);
+        public Color TextColor = ScribeTheme.Gray(244);
+        public Color MutedColor = ScribeTheme.Gray(152);
         public float DpiScale = 1.0f;
 
         public DshDarkComboBox()
@@ -2146,7 +2143,7 @@ namespace DshCaptions
             }
 
             string text = Items[e.Index] != null ? Items[e.Index].ToString() : "";
-            e.Graphics.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            e.Graphics.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             int pad = (int)Math.Round(9 * DpiScale);
             var textRect = new RectangleF(e.Bounds.X + pad, e.Bounds.Y, Math.Max(10, e.Bounds.Width - pad * 2), e.Bounds.Height);
             using (var fgBrush = new SolidBrush(fg))
@@ -2165,10 +2162,10 @@ namespace DshCaptions
                 g.FillRectangle(outerBrush, 0, 0, Width, Height);
             }
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = TextRenderingHint.ClearTypeGridFit;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
             var pillRect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
-            float rad = (float)Math.Round(7f * DpiScale);
+            float rad = (float)Math.Round(6f * DpiScale);
             Color fillCol = (_hovered && Enabled && !DroppedDown) ? HoverColor : SurfaceColor;
             bool showFocus = (Focused && ShowFocusCues) || DroppedDown;
             Color bCol = showFocus ? FocusColor : (_hovered && Enabled ? MutedColor : BorderColor);
@@ -2361,7 +2358,7 @@ namespace DshCaptions
             string uiFam = string.IsNullOrEmpty(uiSec) ? "Microsoft YaHei UI" : uiSec;
 
             _fontTitle = new Font(uiFam, 13.5f * _dpi, FontStyle.Bold, GraphicsUnit.Pixel);
-            _fontSection = new Font(uiFam, 11f * _dpi, FontStyle.Bold, GraphicsUnit.Pixel);
+            _fontSection = new Font(uiFam, 12f * _dpi, FontStyle.Bold, GraphicsUnit.Pixel);
             _fontRegular = new Font(uiFam, 12f * _dpi, FontStyle.Regular, GraphicsUnit.Pixel);
             _fontSmall = new Font(uiFam, 11f * _dpi, FontStyle.Regular, GraphicsUnit.Pixel);
 
@@ -2377,8 +2374,8 @@ namespace DshCaptions
             ForeColor = _fgColor;
             DoubleBuffered = true;
             KeyPreview = true;
-            Width = S(364);
-            Height = S(560);
+            Width = S(334);
+            Height = S(350);
 
             _sliderDebounceTimer = new System.Windows.Forms.Timer();
             _sliderDebounceTimer.Interval = 65;
@@ -2435,7 +2432,7 @@ namespace DshCaptions
             _fgColor = t.Ink;
             _mutedColor = t.Muted;
             _inkOnColor = t.Accent;
-            _inkInvColor = Color.White;
+            _inkInvColor = t.OnAccent;
             _trackOffColor = t.Track;
             _focusColor = t.AccentText;
         }
@@ -2446,6 +2443,7 @@ namespace DshCaptions
             ForeColor = _fgColor;
             if (_titleLabel != null) _titleLabel.ForeColor = _fgColor;
             if (_subtitleBadge != null) _subtitleBadge.ForeColor = _mutedColor;
+            PaintTabs();
             if (_btnClose != null)
             {
                 _btnClose.SurfaceColor = Color.Transparent;
@@ -2523,7 +2521,7 @@ namespace DshCaptions
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            UiDraw.DrawGearIcon(e.Graphics, S(22), S(23), S(14), _fgColor);
+            UiDraw.DrawBrandIcon(e.Graphics, S(12), S(13), S(20), _dark, 1f);
             if (!AutoScroll)
             {
                 using (var pen = new Pen(_borderColor, 1f))
@@ -2533,18 +2531,44 @@ namespace DshCaptions
             }
         }
 
-        private Label MakeSectionTitle(string text, int x, int y, int w)
+        private readonly DshFlatButton[] _tabs = new DshFlatButton[3];
+        private int _activeTab;
+        private int _maxHeight;
+
+        private void PaintTabs()
         {
-            var l = new Label();
-            l.Text = text;
-            l.Location = new Point(x, y);
-            l.Size = new Size(w, S(18));
-            l.Font = _fontSection;
-            l.ForeColor = _mutedColor;
-            l.BackColor = Color.Transparent;
-            l.TextAlign = ContentAlignment.MiddleLeft;
-            _mutedLabels.Add(l);
-            return l;
+            var theme = ScribeTheme.For(_dark);
+            for (int i = 0; i < _tabs.Length; i++)
+            {
+                bool selected = _activeTab == i;
+                var tab = _tabs[i];
+                tab.Font = selected ? _fontSection : _fontRegular;
+                tab.SurfaceColor = selected ? theme.Accent : theme.Canvas;
+                tab.HoverColor = selected ? theme.AccentHover : theme.Hover;
+                tab.TextColor = selected ? theme.OnAccent : theme.Muted;
+                tab.FocusColor = selected ? theme.Muted : theme.Ink;
+                tab.Invalidate();
+            }
+        }
+
+        private void SelectTab(int index)
+        {
+            if (index != _activeTab) FlushPendingSliderPatch();
+            SuspendLayout();
+            try
+            {
+                _activeTab = index;
+                AutoScrollPosition = Point.Empty;
+                for (int i = 0; i < _cards.Count; i++) _cards[i].Visible = i == index;
+                PaintTabs();
+                int desired = _cards[index].Bottom + S(12);
+                bool scroll = desired > _maxHeight;
+                AutoScrollMinSize = scroll ? new Size(0, desired) : Size.Empty;
+                AutoScroll = scroll;
+                Height = Math.Min(desired, _maxHeight);
+            }
+            finally { ResumeLayout(true); }
+            Invalidate(true);
         }
 
         private DshCardPanel MakeCard(int x, int y, int w, int h)
@@ -2692,7 +2716,7 @@ namespace DshCaptions
 
         private void BuildUi(Rectangle screenWorkingArea)
         {
-            int pad = S(14);
+            int pad = S(12);
             int cardW = Width - pad * 2;
             int cp = S(12); // inner card horizontal padding
             int ci = cardW - cp * 2;
@@ -2727,11 +2751,22 @@ namespace DshCaptions
             _btnClose.TabIndex = 999;
             _btnClose.Click += delegate { Close(); };
             Controls.Add(_btnClose);
-            y += S(33);
-
-            // ── Group 1: 模型与翻译 ──
-            Controls.Add(MakeSectionTitle("模型与翻译", pad + S(2), y, cardW - S(4)));
-            y += S(21);
+            y += S(30);
+            string[] names = { "翻译", "外观", "窗口" };
+            int gap = S(4);
+            int tabWidth = (cardW - 2 * gap) / 3;
+            for (int i = 0; i < names.Length; i++)
+            {
+                int index = i;
+                var tab = MakeButton(names[i], pad + i * (tabWidth + gap), y, tabWidth, S(27), false);
+                tab.Name = "section-" + i;
+                tab.AccessibleName = names[i];
+                tab.TabIndex = i;
+                tab.Click += delegate { SelectTab(index); };
+                Controls.Add(tab);
+                _tabs[i] = tab;
+            }
+            y += S(35);
 
             DshCardPanel cardModel = MakeCard(pad, y, cardW, S(214));
             int cy = S(8);
@@ -2825,29 +2860,24 @@ namespace DshCaptions
             cardModel.DividerYs.Add(cy);
             cy += S(6);
 
-            _chkDraft = MakeSwitch("说话过程中流式预译", cp, cy, ci);
+            _chkDraft = MakeSwitch("边说边译", cp, cy, ci);
             _chkDraft.CheckedChanged += delegate { if (!_suppressEvents) EmitOne("translateLiveDraft", _chkDraft.Checked); };
             cardModel.Controls.Add(_chkDraft);
             cy += S(31);
             cardModel.DividerYs.Add(cy);
             cy += S(6);
-            _chkPrioritizeLive = MakeSwitch("实时优先（最多并行翻译两句）", cp, cy, ci);
+            _chkPrioritizeLive = MakeSwitch("实时优先（并行两句）", cp, cy, ci);
             _chkPrioritizeLive.CheckedChanged += delegate { if (!_suppressEvents) EmitOne("prioritizeLive", _chkPrioritizeLive.Checked); };
             cardModel.Controls.Add(_chkPrioritizeLive);
             cy += S(33);
 
             cardModel.Height = cy;
             Controls.Add(cardModel);
-            y += cardModel.Height + S(12);
-
-            // ── Group 2: 外观与排版 ──
-            Controls.Add(MakeSectionTitle("外观与排版", pad + S(2), y, cardW - S(4)));
-            y += S(21);
 
             DshCardPanel cardStyle = MakeCard(pad, y, cardW, S(204));
             cy = S(10);
 
-            int modeW = S(210);
+            int modeW = S(192);
             int linesW = ci - modeW - S(8);
             cardStyle.Controls.Add(MakeLabel("排版模式", cp, cy, modeW, false));
             cardStyle.Controls.Add(MakeLabel("句数", cp + modeW + S(8), cy, linesW, false));
@@ -2878,14 +2908,14 @@ namespace DshCaptions
             cardStyle.Controls.Add(_cmbMaxLines);
             cy += S(35);
 
-            cardStyle.Controls.Add(MakeLabel("配色风格", cp, cy, half, false));
+            cardStyle.Controls.Add(MakeLabel("主题", cp, cy, half, false));
             cardStyle.Controls.Add(MakeLabel("字幕字体", cp + half + S(8), cy, half, false));
             cy += S(19);
 
             _cmbTheme = MakeCombo(cp, cy, half);
             _cmbTheme.Items.Add(new ComboItem("dsh", "跟随 DSH 外观"));
-            _cmbTheme.Items.Add(new ComboItem("cinema", "影院深色玻璃"));
-            _cmbTheme.Items.Add(new ComboItem("light", "纯净磨砂浅色"));
+            _cmbTheme.Items.Add(new ComboItem("cinema", "深色"));
+            _cmbTheme.Items.Add(new ComboItem("light", "浅色"));
             _cmbTheme.SelectedIndexChanged += delegate
             {
                 if (_suppressEvents) return;
@@ -2899,7 +2929,7 @@ namespace DshCaptions
             _cmbFont.Items.Add(new ComboItem("harmony", "HarmonyOS Sans"));
             _cmbFont.Items.Add(new ComboItem("noto", "思源黑体 (Noto)"));
             _cmbFont.Items.Add(new ComboItem("yahei", "微软雅黑 UI"));
-            _cmbFont.Items.Add(new ComboItem("serif", "电影衬线体"));
+            _cmbFont.Items.Add(new ComboItem("serif", "思源宋体"));
             _cmbFont.SelectedIndexChanged += delegate
             {
                 if (_suppressEvents) return;
@@ -2911,7 +2941,7 @@ namespace DshCaptions
             cardStyle.DividerYs.Add(cy);
             cy += S(9);
 
-            int lblW = S(84);
+            int lblW = S(89);
             int valW = S(46);
             int sldW = ci - lblW - valW - S(8);
 
@@ -2945,7 +2975,7 @@ namespace DshCaptions
 
             cardStyle.Controls.Add(MakeLabel("窗口宽度", cp, cy + S(2), lblW, true));
             _trkWidth = MakeSlider(cp + lblW + S(4), cy, sldW, 420, 1600, 20);
-            _lblWidthVal = MakeLabel("860px", cardW - cp - valW, cy + S(2), valW, false);
+            _lblWidthVal = MakeLabel("720px", cardW - cp - valW, cy + S(2), valW, false);
             _lblWidthVal.TextAlign = ContentAlignment.MiddleRight;
             _trkWidth.ValueChanged += delegate
             {
@@ -2959,16 +2989,11 @@ namespace DshCaptions
 
             cardStyle.Height = cy;
             Controls.Add(cardStyle);
-            y += cardStyle.Height + S(12);
-
-            // ── Group 3: 窗口与系统 ──
-            Controls.Add(MakeSectionTitle("窗口与系统", pad + S(2), y, cardW - S(4)));
-            y += S(21);
 
             DshCardPanel cardWin = MakeCard(pad, y, cardW, S(118));
             cy = S(7);
 
-            _chkHideSys = MakeSwitch("静默隐藏系统原生字幕条", cp, cy, ci);
+            _chkHideSys = MakeSwitch("隐藏系统字幕条", cp, cy, ci);
             _chkHideSys.CheckedChanged += delegate { if (!_suppressEvents) EmitOne("hideSystemCaptions", _chkHideSys.Checked); };
             cardWin.Controls.Add(_chkHideSys);
             cy += S(31);
@@ -2986,29 +3011,16 @@ namespace DshCaptions
             btnCenter.Click += delegate { if (_onCenter != null) _onCenter(); };
             cardWin.Controls.Add(btnCenter);
 
-            DshFlatButton btnReset = MakeButton("重置底中位置", cp + half + S(8), cy, half, S(28), true);
+            DshFlatButton btnReset = MakeButton("恢复底部居中", cp + half + S(8), cy, half, S(28), true);
             btnReset.Click += delegate { if (_onReset != null) _onReset(); };
             cardWin.Controls.Add(btnReset);
             cy += S(38);
 
             cardWin.Height = cy;
             Controls.Add(cardWin);
-            y += cardWin.Height + S(14);
-
-            int desiredH = y;
-            int maxH = screenWorkingArea.Height > 120 ? Math.Max(S(280), screenWorkingArea.Height - S(24)) : desiredH;
-            if (desiredH > maxH)
-            {
-                Width = S(364) + SystemInformation.VerticalScrollBarWidth + S(2);
-                Height = maxH;
-                AutoScroll = true;
-                AutoScrollMinSize = new Size(0, desiredH);
-            }
-            else
-            {
-                Height = desiredH;
-                AutoScroll = false;
-            }
+            _maxHeight = Math.Max(S(120), screenWorkingArea.Height - S(24));
+            if (cardModel.Bottom + S(12) > _maxHeight) Width += SystemInformation.VerticalScrollBarWidth + S(2);
+            SelectTab(0);
         }
 
         private void EmitOne(string key, object val)
@@ -3126,7 +3138,7 @@ namespace DshCaptions
                 _cmbModel.Items.Clear();
                 string autoLabel = modelVal == "__auto__" && !string.IsNullOrEmpty(_catalog.activeModelName)
                     ? "✦ 自动 (" + _catalog.activeModelName + ")"
-                    : "✦ 自动 (跟随 DSH 默认)";
+                    : "自动（跟随 DSH）";
                 _cmbModel.Items.Add(new ComboItem("__auto__", autoLabel));
                 bool foundSelection = modelVal == "__auto__";
                 for (int i = 0; i < _catalog.models.Count; i++)
@@ -3344,30 +3356,10 @@ namespace DshCaptions
                 g.Clear(Color.FromArgb(0, 0, 0, 0));
 
                 var rect = new RectangleF(0.5f, 0.5f, w - 1f, h - 1f);
-                Color pillBg;
-                Color pillBorder;
-                Color pillFg;
-                if (_hovered)
-                {
-                    // High-contrast inverted monochrome icon button on direct hover
-                    pillBg = ScribeTheme.For(_dark).Accent;
-                    pillBorder = pillBg;
-                    pillFg = Color.White;
-                }
-                else if (_expanded)
-                {
-                    // Clear frosted monochrome circle with open padlock when hovering the locked card
-                    pillBg = _dark ? Color.FromArgb(222, 34, 34, 40) : Color.FromArgb(234, 248, 248, 250);
-                    pillBorder = _dark ? Color.FromArgb(92, 255, 255, 255) : Color.FromArgb(56, 17, 17, 20);
-                    pillFg = _dark ? Color.FromArgb(248, 244, 244, 246) : Color.FromArgb(248, 20, 20, 23);
-                }
-                else
-                {
-                    // Subtle clickable ghost padlock badge (alpha >= 98 ensures instant 0ms Win32 click hit-test)
-                    pillBg = _dark ? Color.FromArgb(108, 40, 40, 46) : Color.FromArgb(98, 232, 232, 238);
-                    pillBorder = _dark ? Color.FromArgb(50, 255, 255, 255) : Color.FromArgb(40, 17, 17, 20);
-                    pillFg = _dark ? Color.FromArgb(176, 244, 244, 246) : Color.FromArgb(166, 20, 20, 23);
-                }
+                var skin = ScribeTheme.For(_dark);
+                Color pillBg = _hovered ? skin.Accent : Color.FromArgb(_expanded ? 244 : 136, skin.Surface);
+                Color pillBorder = _hovered ? pillBg : Color.FromArgb(_expanded ? 62 : 40, skin.Ink);
+                Color pillFg = _hovered ? skin.OnAccent : Color.FromArgb(_expanded ? 255 : 199, skin.Ink);
 
                 using (GraphicsPath gp = UiDraw.CreatePill(rect))
                 using (var gb = new SolidBrush(pillBg))
@@ -3444,9 +3436,9 @@ namespace DshCaptions
         private int _resizeEdge = 0;
         private bool _resizeWasAutoCenter = false;
         private int _resizeStartScreenX = 0;
-        private int _resizeStartWidth = 860;
+        private int _resizeStartWidth = 720;
         private int _resizeStartLeft = 0;
-        private int _resizeStartCardW = 860;
+        private int _resizeStartCardW = 720;
         private int _resizeStartCenterX = 0;
         private bool _hasAppliedInitialPosition = false;
         private bool _deferAnchorBottomUpdate = false;
@@ -4452,7 +4444,7 @@ namespace DshCaptions
                 {
                     var skin = ScribeTheme.For(_cfg.ResolveDark());
                     bool hover = _hoverBtnId == id;
-                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, "会议纪要", hover ? skin.Accent : skin.Tint, hover ? Color.White : skin.AccentText);
+                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, "会议纪要", hover ? skin.Accent : skin.Tint, hover ? skin.OnAccent : skin.Ink);
                 }
                 else if (id == "font-dec" || id == "font-inc")
                 {
@@ -4485,7 +4477,7 @@ namespace DshCaptions
                     if (active)
                     {
                         float dot = Math.Max(3.5f, 4f * _dpiScale);
-                        using (var ab = new SolidBrush(Color.FromArgb(245, 52, 211, 153)))
+                        using (var ab = new SolidBrush(fg))
                         {
                             g.FillEllipse(ab, r.Right - dot - 3f, r.Y + 3f, dot, dot);
                         }
@@ -4551,9 +4543,9 @@ namespace DshCaptions
             int cardW = Math.Max(320, (int)Math.Round(_cfg.overlayWidth * _dpiScale));
             int totalW = cardW + shadow * 2;
             float padX = (float)Math.Round(38 * _dpiScale);
-            float padY = (float)Math.Round(16 * _dpiScale);
-            float itemGap = (float)Math.Round(11 * _dpiScale);
-            float subGap = (float)Math.Round(4.5f * _dpiScale);
+            float padY = (float)Math.Round(12 * _dpiScale);
+            float itemGap = (float)Math.Round(8 * _dpiScale);
+            float subGap = (float)Math.Round(3f * _dpiScale);
             float innerW = Math.Max(160f, cardW - padX * 2f);
 
             float primaryPx = Math.Max(12f, _cfg.fontSize * _dpiScale);
@@ -4598,9 +4590,7 @@ namespace DshCaptions
             Color secondaryFg = skin.Secondary;
             Color mutedFg = skin.Muted;
             Color livePrimaryFg = skin.Ink;
-            Color errorAmberFg = dark
-                ? Color.FromArgb(245, 251, 191, 36)
-                : Color.FromArgb(240, 180, 83, 9);
+            Color errorFg = skin.Ink;
 
             EnsureFonts(primaryPx, secondaryPx, badgePx);
 
@@ -4851,7 +4841,7 @@ namespace DshCaptions
                     if (_resizeEdge != 0)
                     {
                         float exLine = _resizeEdge == -1 ? (cardX + 1.5f) : (cardX + cardW - 1.5f);
-                        Color guideCol = dark ? Color.FromArgb(190, 244, 244, 246) : Color.FromArgb(150, 17, 17, 20);
+                        Color guideCol = Color.FromArgb(dark ? 190 : 150, skin.Ink);
                         using (var rPen = new Pen(guideCol, Math.Max(2f, 2f * _dpiScale)))
                         {
                             g.DrawLine(rPen, exLine, cardY + radius * 0.7f, exLine, cardY + cardH - radius * 0.7f);
@@ -4862,7 +4852,7 @@ namespace DshCaptions
                     if (_snapCenterGuide)
                     {
                         float midX = cardX + cardW * 0.5f;
-                        Color snapCol = dark ? Color.FromArgb(185, 244, 244, 246) : Color.FromArgb(145, 17, 17, 20);
+                        Color snapCol = Color.FromArgb(dark ? 185 : 145, skin.Ink);
                         using (var snapPen = new Pen(snapCol, Math.Max(1.2f, 1.4f * _dpiScale)))
                         {
                             g.DrawLine(snapPen, midX, cardY, midX, cardY + 8f * _dpiScale);
@@ -4904,7 +4894,7 @@ namespace DshCaptions
                         float dotSz = 5.5f * _dpiScale;
                         float lx = bxBrand + brandSz + 7f * _dpiScale;
                         float ly = cardY + 8f * _dpiScale + (btnSz - dotSz) * 0.5f;
-                        using (var db = new SolidBrush(_cfg.translationEnabled ? skin.Success : Color.FromArgb(200, 148, 163, 184)))
+                        using (var db = new SolidBrush(_cfg.translationEnabled ? skin.Ink : skin.Track))
                         {
                             g.FillEllipse(db, lx, ly, dotSz, dotSz);
                         }
@@ -4925,8 +4915,8 @@ namespace DshCaptions
                             if (isHov || (b.id == "settings" && popupOpen))
                             {
                                 Color pillBg = b.danger && isHov
-                                    ? Color.FromArgb(215, 220, 38, 38)
-                                    : (dark ? Color.FromArgb(isHov ? 52 : 34, 255, 255, 255) : Color.FromArgb(isHov ? 28 : 18, 15, 23, 42));
+                                    ? skin.Accent
+                                    : Color.FromArgb(isHov ? 28 : 19, skin.Ink);
                                 using (GraphicsPath bp = CreateRoundedRect(b.rect, 6f * _dpiScale))
                                 using (var bb = new SolidBrush(pillBg))
                                 {
@@ -4936,7 +4926,7 @@ namespace DshCaptions
                             Color iconFg = b.disabled
                                 ? Color.FromArgb(90, mutedFg)
                                 : ((b.danger && isHov)
-                                    ? Color.White
+                                    ? skin.OnAccent
                                     : (isHov ? primaryFg : mutedFg));
                             DrawToolbarIcon(g, b.id, b.rect, iconFg, b.active);
                         }
@@ -4961,8 +4951,8 @@ namespace DshCaptions
                     using (var priBrush = new SolidBrush(primaryFg))
                     using (var livePriBrush = new SolidBrush(livePrimaryFg))
                     using (var secBrush = new SolidBrush(secondaryFg))
-                    using (var errBrush = new SolidBrush(errorAmberFg))
-                    using (var liveDotBrush = new SolidBrush(skin.Success))
+                    using (var errBrush = new SolidBrush(errorFg))
+                    using (var liveDotBrush = new SolidBrush(skin.Ink))
                     using (var shadowBrush = new SolidBrush(Color.FromArgb(cinema ? 185 : (dark ? 130 : 22), 0, 0, 0)))
                     {
                         for (int i = 0; i < blocks.Count; i++)

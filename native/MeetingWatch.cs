@@ -18,13 +18,13 @@ namespace DshCaptions
         private readonly Rectangle _yes, _no;
         private string _notice;
         private bool _dark;
-        public MeetingPrompt(string notice, bool dark) : base(378, 178)
+        public MeetingPrompt(string notice, bool dark) : base(342, 158)
         {
             Text = "听译助手 · 入会提醒";
             _notice = notice;
             _dark = dark;
-            _yes = new Rectangle(Width - Px(128), Px(126), Px(110), Px(34));
-            _no = new Rectangle(Width - Px(234), Px(126), Px(96), Px(34));
+            _yes = new Rectangle(Width - Px(104), Px(114), Px(90), Px(30));
+            _no = new Rectangle(Width - Px(194), Px(114), Px(82), Px(30));
         }
 
         public void UpdateNotice(string notice, bool dark)
@@ -46,12 +46,12 @@ namespace DshCaptions
         {
             var t = ScribeTheme.For(_dark);
             t.Panel(g, new RectangleF(1, 1, Width - 2, Height - 2), ScaleFactor, 100, false);
-            UiDraw.DrawBrandIcon(g, Px(18), Px(16), Px(22), _dark, 1);
-            LabelText(g, "听译助手  ·  腾讯会议", Small, t.Muted, new Rectangle(Px(48), Px(14), Width - Px(60), Px(25)));
-            LabelText(g, "已进入会议，开启会议纪要？", Heading, t.Ink, new Rectangle(Px(18), Px(45), Width - Px(36), Px(25)));
-            LabelText(g, _notice, Small, t.Secondary, new Rectangle(Px(18), Px(74), Width - Px(36), Px(48)), true);
-            ScribeTheme.Button(g, _yes, ScaleFactor, Body, "开始记录", Hot(_yes) ? t.AccentHover : t.Accent, Color.White);
-            ScribeTheme.Button(g, _no, ScaleFactor, Body, "暂不开启", Hot(_no) ? t.Hover : t.Field, t.Secondary);
+            UiDraw.DrawBrandIcon(g, Px(14), Px(12), Px(20), _dark, 1);
+            LabelText(g, "听译助手  ·  腾讯会议", Small, t.Muted, new Rectangle(Px(41), Px(10), Width - Px(54), Px(23)));
+            LabelText(g, "开始记录这场会议？", Heading, t.Ink, new Rectangle(Px(15), Px(37), Width - Px(30), Px(24)));
+            LabelText(g, _notice, Small, t.Secondary, new Rectangle(Px(15), Px(63), Width - Px(30), Px(48)), true);
+            ScribeTheme.Button(g, _yes, ScaleFactor, Small, "开始记录", Hot(_yes) ? t.AccentHover : t.Accent, t.OnAccent);
+            ScribeTheme.Button(g, _no, ScaleFactor, Small, "暂不开启", Hot(_no) ? t.Hover : t.Tint, t.Secondary);
         }
     }
 
@@ -68,16 +68,15 @@ namespace DshCaptions
         protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
         {
             if (!e.Item.Enabled || !e.Item.Selected) return;
-            float scale = e.Item.Height / 34f;
+            float scale = e.Item.Height / 30f;
             e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var shape = UiDraw.CreateRounded(new RectangleF(4, 1, e.Item.Width - 8, e.Item.Height - 2), 8 * scale))
-            using (var fill = new SolidBrush((string)e.Item.Tag == "quit" ? _theme.DangerTint : _theme.Tint))
+            using (var shape = UiDraw.CreateRounded(new RectangleF(4, 1, e.Item.Width - 8, e.Item.Height - 2), 6 * scale))
+            using (var fill = new SolidBrush(_theme.Tint))
                 e.Graphics.FillPath(fill, shape);
         }
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = !e.Item.Enabled ? _theme.Muted : (string)e.Item.Tag == "quit" ? _theme.Danger :
-                e.Item.Selected ? _theme.AccentText : _theme.Ink;
+            e.TextColor = e.Item.Enabled ? _theme.Ink : _theme.Muted;
             base.OnRenderItemText(e);
         }
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
@@ -117,7 +116,7 @@ namespace DshCaptions
 
         private ToolStripMenuItem Item()
         {
-            var item = new ToolStripMenuItem { Padding = new Padding(3, 7, 10, 7) };
+            var item = new ToolStripMenuItem { Padding = new Padding(2, 5, 9, 5) };
             item.Click += delegate {
                 IpcOut.Send(new Dictionary<string, object> { { "type", "tray_action" }, { "action", item.Tag } });
             };
@@ -130,7 +129,7 @@ namespace DshCaptions
             _icon = TrayIcon();
             _menu.ShowImageMargin = false;
             _menu.ShowCheckMargin = true;
-            _menu.Padding = new Padding(1, 5, 1, 5);
+            _menu.Padding = new Padding(1, 4, 1, 4);
             _meeting = Item();
             _bar = Item();
             _menu.Items.Add(new ToolStripSeparator());

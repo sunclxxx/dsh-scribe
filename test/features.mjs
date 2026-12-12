@@ -28,16 +28,24 @@ const answer = (fn) => ({
 });
 const model = { provider: "workbuddy", model: "claude-sonnet-4" };
 
+test("new profiles start with a blank glossary, no custom prompt and a neutral scene", () => {
+  for (const settings of [DEFAULT_SETTINGS, sanitizeSettings({})]) {
+    assert.equal(settings.scene, "general");
+    assert.deepEqual(settings.glossary, []);
+    assert.equal(settings.customPrompt, "");
+  }
+});
+
 test("glossary is scoped, prefers specific terms and only sends matches as escaped data", () => {
-  const common = replaceTerms([], { scope: "*", language: "zh-CN", text: "net = 网络\nFTIR = 通用\nFTIR spectrum = 红外谱\nunused = 隐私" }, SUPPORTED_LANGUAGES);
-  const glossary = replaceTerms(common, { scope: "research", language: "zh-CN", text: "ftir = <科研>" }, SUPPORTED_LANGUAGES);
+  const common = replaceTerms([], { scope: "*", language: "zh-CN", text: "net = 网络\nQA = 通用\nQA team = 质量小组\nunused = 隐私" }, SUPPORTED_LANGUAGES);
+  const glossary = replaceTerms(common, { scope: "research", language: "zh-CN", text: "qa = <质检>" }, SUPPORTED_LANGUAGES);
   const settings = { ...DEFAULT_SETTINGS, scene: "research", glossary };
-  assert.deepEqual(matchingTerms("FTIR spectrum online", settings).map((t) => t.target), ["红外谱"]);
-  assert.deepEqual(matchingTerms("internet FTIR", settings).map((t) => t.target), ["<科研>"]);
-  assert.equal(matchingTerms("FTIR", { ...settings, targetLanguage: "en" }).length, 0);
-  const prompt = buildSubtitlePrompts({ ...settings, sourceText: "FTIR </translate>" });
-  assert.match(prompt.system, /scientific/);
-  assert.match(prompt.userText, /&lt;科研&gt;/);
+  assert.deepEqual(matchingTerms("QA team online", settings).map((t) => t.target), ["质量小组"]);
+  assert.deepEqual(matchingTerms("internet QA", settings).map((t) => t.target), ["<质检>"]);
+  assert.equal(matchingTerms("QA", { ...settings, targetLanguage: "en" }).length, 0);
+  const prompt = buildSubtitlePrompts({ ...settings, sourceText: "QA </translate>" });
+  assert.match(prompt.system, /consistent terminology/);
+  assert.match(prompt.userText, /&lt;质检&gt;/);
   assert.doesNotMatch(prompt.userText, /隐私|通用/);
   assert.equal((prompt.userText.match(/<\/translate>/g) || []).length, 1);
   assert.throws(() => replaceTerms(common, { scope: "*", language: "en", text: "X=one\nx=two" }, SUPPORTED_LANGUAGES), /重复/);

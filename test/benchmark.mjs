@@ -75,8 +75,8 @@ for (const incrementalTranslation of [false, true]) {
           const prompt = options.messages[0].content[0].text;
           const source = /<translate>(.*?)<\/translate>/.exec(prompt)[1];
           input.push(source);
-          const result = source.startsWith("We") ? "校准完成。" : source.startsWith("The")
-            ? (source.endsWith(",") ? "样本已准备好，" : "样本已准备好，开始下一次测试。") : "开始下一次测试。";
+          const result = source.startsWith("We") ? "议程已定。" : source.startsWith("The")
+            ? (source.endsWith(",") ? "记录已准备好，" : "记录已准备好，开始下个议题。") : "开始下个议题。";
           yield { type: "text-delta", text: result };
           yield { type: "finish", reason: { kind: "stop" } };
         } };
@@ -91,17 +91,17 @@ for (const incrementalTranslation of [false, true]) {
         if (live?.translatedText && !live.pending) break;
       }
     };
-    await replay("We have finished calibration");
-    host.caption("We have finished calibration.");
+    await replay("We have finished the agenda");
+    host.caption("We have finished the agenda.");
     host.caption("");
     await delay(10);
-    const clause = "The samples for the next round of the experiment are ready,";
+    const clause = "The notes for the next part of our weekly meeting are ready,";
     await replay(clause);
-    host.caption(clause + " start the next test.");
+    host.caption(clause + " start the next topic.");
     host.caption("");
     await delay(15);
     const { history } = await host.state();
-    assert.deepEqual(history.map((e) => e.translatedText), ["校准完成。", "样本已准备好，开始下一次测试。"]);
+    assert.deepEqual(history.map((e) => e.translatedText), ["议程已定。", "记录已准备好，开始下个议题。"]);
     assert.equal(input.length, incrementalTranslation ? 3 : 4);
     revisions.push({ incrementalTranslation, requests: input.length, sourceCharacters: input.join("").length });
   });

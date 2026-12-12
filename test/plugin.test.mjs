@@ -2439,6 +2439,17 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
     const settingsSlot = registeredSlots.find((s) => s.meta.name === "settings.section");
     assert.ok(settingsSlot);
     assert.equal(settingsSlot.meta.label(), "听译助手");
+    const iconSlot = registeredSlots.find(s => s.meta.name === "settings.section.icon");
+    assert.ok(iconSlot);
+    for (const size of [16, 20, 32]) {
+      const icon = expand(createElement(iconSlot.comp, { size }));
+      assert.equal(icon.props.shapeRendering, "crispEdges");
+      assert.equal(icon.props.viewBox, `0 0 ${size} ${size}`);
+      assert.equal(icon.props.stroke, "none");
+      assert.equal(icon.props.fill, "currentColor");
+      assert.equal(icon.children.length, 4);
+      assert.ok(icon.children.every(layer => layer.type === "path" && layer.props.d));
+    }
 
     function renderNow() {
       renderQueued = false;
@@ -2543,9 +2554,12 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       const es = ui.eventSources[0];
       es.onopen();
       await click("场景与术语");
-      await click("科研与医学");
+      const termList = ui.findAll((n) => n.props?.["aria-label"] === "术语列表")[0];
+      assert.equal(termList.props.placeholder, "原词 = 译词");
+      assert.equal(termList.props.value, "");
+      await click("专业术语");
       await click("套用建议参数");
-      await input("术语列表", "FTIR = 红外光谱");
+      await input("术语列表", "weekly meeting = 周会");
       await click("保存术语");
       const saved = (await host.state()).settings;
       assert.equal(saved.glossary[0].scope, "research");
@@ -2569,18 +2583,18 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       assert.equal(appearance.meetingTheme, "light");
       await input("会议名称", "Project call");
       await click("开始记录");
-      host.caption("FTIR meeting");
+      host.caption("weekly meeting");
       await click("结束记录");
       await click("生成会议总结");
       es.emit("meeting", (await host.state()).meeting);
       await ui.flush();
       await click("[#1]");
       const excerpt = ui.findAll((n) => n.props?.className === "dcap-reference")[0];
-      assert.match(ui.getText(excerpt), /FTIR meeting/);
+      assert.match(ui.getText(excerpt), /weekly meeting/);
       await click("复制总结");
       assert.equal(ui.getClipboardText(), "会议要点 [#1]");
       await click("导出 MD");
-      assert.match(ui.downloads.at(-1).content, /Project call[\s\S]*FTIR meeting/);
+      assert.match(ui.downloads.at(-1).content, /Project call[\s\S]*weekly meeting/);
       await click("删除记录");
       await click("确认永久删除");
       assert.equal((await host.invokeApi("GET", "/meetings")).data.items.length, 0);
@@ -2902,6 +2916,12 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
         ui.injectedStyles[0].textContent,
         /body\[data-ds-dark-theme\]:not\(\[data-ds-dark-theme="false"\]\):not\(\[data-ds-dark-theme="0"\]\) \.dcap-wrap/
       );
+
+      for (const [, hex] of ui.injectedStyles[0].textContent.matchAll(/#([a-f\d]{3,8})\b/gi)) {
+        const step = hex.length < 6 ? 1 : 2;
+        const red = hex.slice(0, step);
+        assert.equal(hex.slice(0, 3 * step), red.repeat(3), "Settings must use neutral shades");
+      }
 
       // 9) Live priority is opt-in. Changing several sliders merges into one POST.
       const prioritySwitch = ui.findAll((n) => n.props?.role === "switch" && n.props["aria-label"] === "实时优先")[0];
