@@ -85,7 +85,29 @@ try {
     $form.UpdateConfig($style)
     Assert-WindowCondition ($panel.Width -gt $bounds.Width -and $panel.Height -gt $bounds.Height) 'Size setting ignored'
     Assert-WindowCondition ($panel.Right -eq $bounds.Right -and $panel.Top -eq $bounds.Top) 'Default inset moved on size change'
-    Assert-WindowCondition ([Math]::Abs($panel.Opacity - 0.71) -lt 0.01) 'Opacity setting ignored'
+    # Read the actual premultiplied surface. Whole-form opacity would dim foreground and controls.
+    [Windows.Forms.Application]::DoEvents()
+    $frameField = $panel.GetType().BaseType.GetField('_surface', $private)
+    $frame = $frameField.GetValue($panel)
+    Assert-WindowCondition ($panel.Opacity -eq 1 -and $frame.GetPixel(9,105).A -in 180..182) 'Backdrop alpha was not applied independently'
+    $ink = [Drawing.Color]::FromArgb(22,35,56).ToArgb()
+    $glyphs = @()
+    foreach ($y in 80..145) {
+        foreach ($x in 20..160) {
+            if ($frame.GetPixel($x,$y).ToArgb() -eq $ink) { $glyphs += [Drawing.Point]::new($x,$y) }
+        }
+    }
+    Assert-WindowCondition ($glyphs.Count -gt 0) 'Missing fully opaque text in meeting frame'
+    $faded = $style.Clone()
+    $faded.meetingOpacity = 20
+    $form.UpdateConfig($faded)
+    [Windows.Forms.Application]::DoEvents()
+    Assert-WindowCondition ([object]::ReferenceEquals($frame,$frameField.GetValue($panel))) 'Same-size meeting surface was reallocated'
+    Assert-WindowCondition ($frame.GetPixel(9,105).A -in 50..52) 'Backdrop failed to change to 20 percent'
+    foreach ($point in $glyphs) {
+        Assert-WindowCondition ($frame.GetPixel($point.X,$point.Y).ToArgb() -eq $ink) 'Background opacity changed text opacity'
+    }
+    $form.UpdateConfig($style)
     Assert-WindowCondition ($editor.Controls['meetingFontSize'].Value -eq 18 -and $editor.Controls['meetingFontFamily'].SelectedItem.Value -eq 'yahei') 'Editor not synchronized'
     $slider = $editor.Controls['meetingFontSize']
     $key = [Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Right)

@@ -1311,6 +1311,65 @@ namespace DshCaptions
         public override string ToString() { return Label; }
     }
 
+    // All desktop surfaces share the same contrast, control and status colours.
+    internal sealed class ScribeTheme
+    {
+        private static readonly ScribeTheme Light = new ScribeTheme(false), Night = new ScribeTheme(true);
+        public static ScribeTheme For(bool dark) { return dark ? Night : Light; }
+        public readonly bool Dark;
+        public readonly Color Canvas, Surface, Field, Hover, Border, Divider, Ink, Secondary, Muted,
+            Accent, AccentHover, AccentText, Tint, Danger, DangerTint, Success, Track;
+
+        private ScribeTheme(bool dark)
+        {
+            Dark = dark;
+            Canvas = dark ? Color.FromArgb(17, 23, 34) : Color.FromArgb(243, 246, 251);
+            Surface = dark ? Color.FromArgb(25, 33, 48) : Color.White;
+            Field = dark ? Color.FromArgb(35, 46, 65) : Color.FromArgb(244, 247, 252);
+            Hover = dark ? Color.FromArgb(47, 62, 86) : Color.FromArgb(229, 237, 249);
+            Border = dark ? Color.FromArgb(59, 74, 98) : Color.FromArgb(214, 223, 237);
+            Divider = dark ? Color.FromArgb(46, 59, 80) : Color.FromArgb(229, 235, 244);
+            Ink = dark ? Color.FromArgb(243, 247, 255) : Color.FromArgb(22, 35, 56);
+            Secondary = dark ? Color.FromArgb(197, 211, 233) : Color.FromArgb(65, 83, 110);
+            Muted = dark ? Color.FromArgb(170, 188, 214) : Color.FromArgb(85, 104, 133);
+            Accent = Color.FromArgb(43, 94, 214);
+            AccentHover = dark ? Color.FromArgb(63, 117, 246) : Color.FromArgb(31, 74, 181);
+            AccentText = dark ? Color.FromArgb(150, 193, 255) : Color.FromArgb(31, 78, 183);
+            Tint = dark ? Color.FromArgb(35, 59, 99) : Color.FromArgb(231, 239, 255);
+            Danger = dark ? Color.FromArgb(255, 166, 167) : Color.FromArgb(175, 44, 63);
+            DangerTint = dark ? Color.FromArgb(80, 40, 54) : Color.FromArgb(255, 235, 238);
+            Success = dark ? Color.FromArgb(77, 221, 184) : Color.FromArgb(0, 140, 106);
+            Track = dark ? Color.FromArgb(70, 86, 111) : Color.FromArgb(193, 205, 224);
+        }
+
+        public void Panel(Graphics g, RectangleF rect, float dpi, int opacity, bool cinema)
+        {
+            // Only the background brush uses opacity. The compositor receives the entire bitmap at 100%.
+            int alpha = Math.Max(51, Math.Min(255, (int)Math.Round(opacity * 255.0 / 100)));
+            Color start = cinema ? Color.FromArgb(17, 23, 35) : Surface;
+            Color end = cinema ? Color.FromArgb(10, 15, 24) : Dark ? Color.FromArgb(21, 29, 43) : Color.FromArgb(247, 250, 255);
+            using (var path = UiDraw.CreateRounded(rect, 16 * dpi))
+            using (var fill = new LinearGradientBrush(rect, Color.FromArgb(alpha, start), Color.FromArgb(alpha, end), LinearGradientMode.Vertical))
+            using (var rim = new Pen(Color.FromArgb(Dark ? 60 : 45, Dark ? Color.White : Secondary), Math.Max(1f, dpi)))
+            {
+                g.FillPath(fill, path);
+                g.DrawPath(rim, path);
+            }
+        }
+
+        public static void Button(Graphics g, RectangleF rect, float dpi, Font font, string caption, Color fill, Color ink)
+        {
+            using (var shape = UiDraw.CreateRounded(rect, 8 * dpi))
+            using (var bg = new SolidBrush(fill))
+            using (var text = new SolidBrush(ink))
+            using (var format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap, Trimming = StringTrimming.EllipsisCharacter })
+            {
+                g.FillPath(bg, shape);
+                g.DrawString(caption, font, text, rect, format);
+            }
+        }
+    }
+
     internal static class UiDraw
     {
         public static GraphicsPath CreateRounded(RectangleF r, float radius)
@@ -1527,6 +1586,31 @@ namespace DshCaptions
             g.PixelOffsetMode = prevPo;
         }
 
+        // UpdateLayeredWindow must never be mixed with Form.Opacity / SetLayeredWindowAttributes.
+        public static bool Publish(IntPtr hwnd, Bitmap bitmap, int x, int y)
+        {
+            IntPtr dc = Win32.GetDC(IntPtr.Zero);
+            IntPtr mem = Win32.CreateCompatibleDC(dc);
+            IntPtr dib = IntPtr.Zero, previous = IntPtr.Zero;
+            try
+            {
+                dib = bitmap.GetHbitmap(Color.FromArgb(0));
+                previous = Win32.SelectObject(mem, dib);
+                var size = new Win32.SIZE(bitmap.Width, bitmap.Height);
+                var origin = new Win32.POINT(0, 0);
+                var pos = new Win32.POINT(x, y);
+                var blend = new Win32.BLENDFUNCTION { BlendOp = Win32.AC_SRC_OVER, SourceConstantAlpha = 255, AlphaFormat = Win32.AC_SRC_ALPHA };
+                return Win32.UpdateLayeredWindow(hwnd, dc, ref pos, ref size, mem, ref origin, 0, ref blend, Win32.ULW_ALPHA);
+            }
+            finally
+            {
+                if (previous != IntPtr.Zero) Win32.SelectObject(mem, previous);
+                if (dib != IntPtr.Zero) Win32.DeleteObject(dib);
+                if (mem != IntPtr.Zero) Win32.DeleteDC(mem);
+                if (dc != IntPtr.Zero) Win32.ReleaseDC(IntPtr.Zero, dc);
+            }
+        }
+
         public static void DrawPadlockIcon(Graphics g, RectangleF r, Color color, bool unlocked, float dpi)
         {
             float cx = r.X + r.Width * 0.5f;
@@ -1696,7 +1780,7 @@ namespace DshCaptions
             else if (_checked)
             {
                 trackBg = _hovered
-                    ? (Dark ? Color.FromArgb(228, 228, 234) : Color.FromArgb(39, 39, 44))
+                    ? ScribeTheme.For(Dark).AccentHover
                     : TrackOnColor;
             }
             else
@@ -2179,7 +2263,7 @@ namespace DshCaptions
 
     /// <summary>
     /// Ultra-lightweight Codex-styled native WinForms quick-settings popup launched from the overlay gear icon.
-    /// Unified with DSH Settings (`lib/client.js`) and `dsh-lite`: neutral monochrome palette, rounded section cards,
+    /// Matches the Scribe settings page with rounded section cards,
     /// right-aligned pill switches, capsule sliders, and rounded dropdowns — zero WebView2 overhead.
     /// </summary>
     internal sealed class QuickSettingsPopup : Form
@@ -2341,36 +2425,19 @@ namespace DshCaptions
 
         private void ApplyPalette()
         {
-            if (_dark)
-            {
-                _bgColor = Color.FromArgb(19, 19, 22);         // #131316 (Codex canvas)
-                _cardColor = Color.FromArgb(26, 26, 30);       // #1A1A1E (Codex card surface)
-                _inputColor = Color.FromArgb(34, 34, 39);      // #222227 (subtle inset control)
-                _hoverColor = Color.FromArgb(44, 44, 51);      // #2C2C33
-                _borderColor = Color.FromArgb(46, 46, 54);     // #2E2E36
-                _dividerColor = Color.FromArgb(38, 38, 45);    // #26262D
-                _fgColor = Color.FromArgb(244, 244, 246);      // #F4F4F6
-                _mutedColor = Color.FromArgb(152, 152, 166);   // #9898A6
-                _inkOnColor = Color.FromArgb(244, 244, 246);   // #F4F4F6 (matches .dcap-switch-on)
-                _inkInvColor = Color.FromArgb(13, 13, 15);     // #0D0D0F (matches .dcap-thumb-on)
-                _trackOffColor = Color.FromArgb(52, 52, 60);   // #34343C
-                _focusColor = Color.FromArgb(161, 161, 170);   // neutral focus ring
-            }
-            else
-            {
-                _bgColor = Color.FromArgb(245, 245, 247);      // #F5F5F7 (Codex light canvas)
-                _cardColor = Color.FromArgb(255, 255, 255);    // #FFFFFF (clean white card)
-                _inputColor = Color.FromArgb(244, 244, 246);   // #F4F4F6
-                _hoverColor = Color.FromArgb(234, 234, 239);   // #EAEAEF
-                _borderColor = Color.FromArgb(226, 226, 232);  // #E2E2E8
-                _dividerColor = Color.FromArgb(238, 238, 242); // #EEEEF2
-                _fgColor = Color.FromArgb(17, 17, 20);         // #111114
-                _mutedColor = Color.FromArgb(113, 113, 122);   // #71717A
-                _inkOnColor = Color.FromArgb(17, 17, 20);      // #111114 (matches .dcap-switch-on)
-                _inkInvColor = Color.FromArgb(255, 255, 255);  // #FFFFFF (matches .dcap-thumb-on)
-                _trackOffColor = Color.FromArgb(212, 212, 220);// #D4D4DC
-                _focusColor = Color.FromArgb(82, 82, 91);      // neutral focus ring
-            }
+            var t = ScribeTheme.For(_dark);
+            _bgColor = t.Canvas;
+            _cardColor = t.Surface;
+            _inputColor = t.Field;
+            _hoverColor = t.Hover;
+            _borderColor = t.Border;
+            _dividerColor = t.Divider;
+            _fgColor = t.Ink;
+            _mutedColor = t.Muted;
+            _inkOnColor = t.Accent;
+            _inkInvColor = Color.White;
+            _trackOffColor = t.Track;
+            _focusColor = t.AccentText;
         }
 
         private void ApplyThemeToControls()
@@ -2440,8 +2507,8 @@ namespace DshCaptions
                 _sliders[i].Dark = _dark;
                 _sliders[i].TrackColor = _trackOffColor;
                 _sliders[i].FillColor = _inkOnColor;
-                _sliders[i].ThumbColor = _dark ? Color.White : Color.FromArgb(17, 17, 20);
-                _sliders[i].ThumbBorderColor = _dark ? Color.FromArgb(24, 24, 28) : Color.White;
+                _sliders[i].ThumbColor = ScribeTheme.For(_dark).Accent;
+                _sliders[i].ThumbBorderColor = ScribeTheme.For(_dark).Surface;
                 _sliders[i].FocusColor = _focusColor;
             }
         }
@@ -2456,7 +2523,6 @@ namespace DshCaptions
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            // Draw crisp matching gear icon in popup header
             UiDraw.DrawGearIcon(e.Graphics, S(22), S(23), S(14), _fgColor);
             if (!AutoScroll)
             {
@@ -2570,8 +2636,8 @@ namespace DshCaptions
             t.Dark = _dark;
             t.TrackColor = _trackOffColor;
             t.FillColor = _inkOnColor;
-            t.ThumbColor = _dark ? Color.White : Color.FromArgb(17, 17, 20);
-            t.ThumbBorderColor = _dark ? Color.FromArgb(24, 24, 28) : Color.White;
+            t.ThumbColor = ScribeTheme.For(_dark).Accent;
+            t.ThumbBorderColor = ScribeTheme.For(_dark).Surface;
             t.FocusColor = _focusColor;
             t.Location = new Point(x, y);
             t.Size = new Size(w, S(24));
@@ -2633,20 +2699,20 @@ namespace DshCaptions
             int half = (ci - S(8)) / 2;
             int y = S(11);
 
-            // Header (with crisp vector gear icon painted in OnPaint at left)
+            // Header
             _titleLabel = new Label();
-            _titleLabel.Text = "实时字幕设置";
+            _titleLabel.Text = "听译助手";
             _titleLabel.Font = _fontTitle;
             _titleLabel.ForeColor = _fgColor;
             _titleLabel.BackColor = Color.Transparent;
             _titleLabel.Location = new Point(S(35), y);
-            int titleW = Math.Max(S(94), _titleLabel.PreferredWidth + S(2));
+            int titleW = _titleLabel.PreferredWidth + S(2);
             _titleLabel.Size = new Size(titleW, S(24));
             _titleLabel.TextAlign = ContentAlignment.MiddleLeft;
             Controls.Add(_titleLabel);
 
             _subtitleBadge = new Label();
-            _subtitleBadge.Text = "· 与 DSH 实时同步";
+            _subtitleBadge.Text = "· 字幕设置";
             _subtitleBadge.Font = _fontSmall;
             _subtitleBadge.ForeColor = _mutedColor;
             _subtitleBadge.BackColor = Color.Transparent;
@@ -2845,7 +2911,7 @@ namespace DshCaptions
             cardStyle.DividerYs.Add(cy);
             cy += S(9);
 
-            int lblW = S(58);
+            int lblW = S(84);
             int valW = S(46);
             int sldW = ci - lblW - valW - S(8);
 
@@ -2863,7 +2929,7 @@ namespace DshCaptions
             cardStyle.Controls.Add(_lblFontVal);
             cy += S(28);
 
-            cardStyle.Controls.Add(MakeLabel("不透明度", cp, cy + S(2), lblW, true));
+            cardStyle.Controls.Add(MakeLabel("背景不透明度", cp, cy + S(2), lblW, true));
             _trkOpacity = MakeSlider(cp + lblW + S(4), cy, sldW, 20, 98, 1);
             _lblOpacityVal = MakeLabel("84%", cardW - cp - valW, cy + S(2), valW, false);
             _lblOpacityVal.TextAlign = ContentAlignment.MiddleRight;
@@ -3284,9 +3350,9 @@ namespace DshCaptions
                 if (_hovered)
                 {
                     // High-contrast inverted monochrome icon button on direct hover
-                    pillBg = _dark ? Color.FromArgb(248, 244, 244, 246) : Color.FromArgb(248, 17, 17, 20);
+                    pillBg = ScribeTheme.For(_dark).Accent;
                     pillBorder = pillBg;
-                    pillFg = _dark ? Color.FromArgb(255, 13, 13, 15) : Color.FromArgb(255, 255, 255, 255);
+                    pillFg = Color.White;
                 }
                 else if (_expanded)
                 {
@@ -4384,15 +4450,9 @@ namespace DshCaptions
 
                 if (id == "meeting")
                 {
-                    bool dark = _cfg.ResolveDark();
-                    using (var bg = new SolidBrush(dark ? Color.FromArgb(220, 29, 70, 113) : Color.FromArgb(240, 219, 234, 254)))
-                    using (var text = new SolidBrush(dark ? Color.FromArgb(222, 240, 255) : Color.FromArgb(18, 69, 141)))
-                    using (var shape = CreateRoundedRect(r, 6f * _dpiScale))
-                    using (var tsf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
-                    {
-                        g.FillPath(bg, shape);
-                        g.DrawString("会议纪要", _fontBadge, text, r, tsf);
-                    }
+                    var skin = ScribeTheme.For(_cfg.ResolveDark());
+                    bool hover = _hoverBtnId == id;
+                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, "会议纪要", hover ? skin.Accent : skin.Tint, hover ? Color.White : skin.AccentText);
                 }
                 else if (id == "font-dec" || id == "font-inc")
                 {
@@ -4498,7 +4558,7 @@ namespace DshCaptions
 
             float primaryPx = Math.Max(12f, _cfg.fontSize * _dpiScale);
             float secondaryPx = Math.Max(11f, (float)(_cfg.fontSize * _cfg.secondaryFontScale * _dpiScale));
-            float badgePx = Math.Max(10.5f, 11.5f * _dpiScale);
+            float badgePx = Math.Max(11f, 12f * _dpiScale);
 
             bool dark = _cfg.ResolveDark();
             bool cinema = string.Equals(_cfg.overlayTheme, "cinema", StringComparison.OrdinalIgnoreCase);
@@ -4532,28 +4592,12 @@ namespace DshCaptions
             }
             _lastRenderSig = nextSig;
 
-            int alpha = Math.Max(48, Math.Min(250, (int)Math.Round(_cfg.opacity * 2.55)));
-            Color bgTop = cinema
-                ? Color.FromArgb(alpha, 14, 16, 22)
-                : (dark ? Color.FromArgb(alpha, 26, 26, 30) : Color.FromArgb(alpha, 255, 255, 255));
-            Color bgBot = cinema
-                ? Color.FromArgb(Math.Min(252, alpha + 8), 7, 8, 12)
-                : (dark ? Color.FromArgb(Math.Min(252, alpha + 8), 21, 21, 23) : Color.FromArgb(Math.Min(252, alpha + 4), 246, 247, 250));
-            Color borderCol = dark
-                ? Color.FromArgb(Math.Min(150, alpha), 255, 255, 255)
-                : Color.FromArgb(Math.Min(90, alpha), 20, 20, 23);
-            Color primaryFg = dark
-                ? Color.FromArgb(254, 244, 244, 246)
-                : Color.FromArgb(252, 20, 20, 23);
-            Color secondaryFg = cinema
-                ? Color.FromArgb(220, 188, 196, 212)
-                : (dark ? Color.FromArgb(215, 162, 162, 174) : Color.FromArgb(215, 100, 100, 110));
-            Color mutedFg = dark
-                ? Color.FromArgb(190, 132, 132, 146)
-                : Color.FromArgb(190, 132, 132, 144);
-            Color livePrimaryFg = dark
-                ? Color.FromArgb(236, 244, 244, 246)
-                : Color.FromArgb(230, 20, 20, 23);
+            var skin = ScribeTheme.For(dark);
+            Color borderCol = dark ? Color.White : skin.Secondary;
+            Color primaryFg = skin.Ink;
+            Color secondaryFg = skin.Secondary;
+            Color mutedFg = skin.Muted;
+            Color livePrimaryFg = skin.Ink;
             Color errorAmberFg = dark
                 ? Color.FromArgb(245, 251, 191, 36)
                 : Color.FromArgb(240, 180, 83, 9);
@@ -4651,7 +4695,7 @@ namespace DshCaptions
                     if (blocks.Count == 0)
                     {
                         var emptyBl = new BlockLayout();
-                        emptyBl.topText = string.IsNullOrEmpty(_statusHint) ? "DSH 实时字幕已静默就绪 · 正在聆听音频" : _statusHint;
+                        emptyBl.topText = string.IsNullOrEmpty(_statusHint) ? "听译助手 · 正在聆听系统音频…" : _statusHint;
                         emptyBl.bottomText = "";
                         emptyBl.errorText = "";
                         emptyBl.topIsPrimary = false;
@@ -4801,23 +4845,7 @@ namespace DshCaptions
                         }
                     }
 
-                    // Main translucent frosted glass card with vertical gradient
-                    var cardRect = new RectangleF(cardX, cardY, cardW, cardH);
-                    using (GraphicsPath path = CreateRoundedRect(cardRect, radius))
-                    using (var bgBrush = new LinearGradientBrush(cardRect, bgTop, bgBot, LinearGradientMode.Vertical))
-                    using (var rimPen = new Pen(Color.FromArgb(dark ? 42 : 34, borderCol.R, borderCol.G, borderCol.B), Math.Max(1f, 1.0f * _dpiScale)))
-                    {
-                        g.FillPath(bgBrush, path);
-                        g.DrawPath(rimPen, path);
-
-                        // Subtle inner top specular hairline highlight
-                        g.SetClip(path);
-                        using (var hiPen = new Pen(Color.FromArgb(dark ? 38 : 110, 255, 255, 255), Math.Max(1f, 1.0f * _dpiScale)))
-                        {
-                            g.DrawLine(hiPen, cardX + radius * 0.6f, cardY + 1f, cardX + cardW - radius * 0.6f, cardY + 1f);
-                        }
-                        g.ResetClip();
-                    }
+                    skin.Panel(g, new RectangleF(cardX, cardY, cardW, cardH), _dpiScale, _cfg.opacity, cinema);
 
                     // Edge resize guide indicator (Codex monochrome)
                     if (_resizeEdge != 0)
@@ -4864,10 +4892,10 @@ namespace DshCaptions
                         }
                         else
                         {
-                            leftLabel = _cfg.translationEnabled ? "DSH 实时字幕" : "仅原文字幕";
+                            leftLabel = _cfg.translationEnabled ? "听译助手" : "仅原文字幕";
                         }
 
-                        // Pixel-art DSH whale + soundwave brand mark + status dot + tooltip / model label on top-left
+                        // Scribe mark, recording state and active model
                         float brandSz = (float)Math.Round(20f * _dpiScale);
                         float bxBrand = cardX + 12f * _dpiScale;
                         float byBrand = cardY + 8f * _dpiScale + (btnSz - brandSz) * 0.5f;
@@ -4876,7 +4904,7 @@ namespace DshCaptions
                         float dotSz = 5.5f * _dpiScale;
                         float lx = bxBrand + brandSz + 7f * _dpiScale;
                         float ly = cardY + 8f * _dpiScale + (btnSz - dotSz) * 0.5f;
-                        using (var db = new SolidBrush(_cfg.translationEnabled ? Color.FromArgb(230, 52, 211, 153) : Color.FromArgb(200, 148, 163, 184)))
+                        using (var db = new SolidBrush(_cfg.translationEnabled ? skin.Success : Color.FromArgb(200, 148, 163, 184)))
                         {
                             g.FillEllipse(db, lx, ly, dotSz, dotSz);
                         }
@@ -4922,7 +4950,7 @@ namespace DshCaptions
                     }
                     else
                     {
-                        // Calm adaptive pixel-art DSH whale + soundwave mark anchored in top-left corner
+                        // Compact mark when the toolbar is hidden
                         float brandSz = (float)Math.Round(20f * _dpiScale);
                         float brandOp = _cfg.clickThrough ? (_lockedCardHover ? 0.80f : 0.58f) : 0.78f;
                         UiDraw.DrawBrandIcon(g, cardX + 11f * _dpiScale, cardY + 9f * _dpiScale, brandSz, dark, brandOp);
@@ -4934,7 +4962,7 @@ namespace DshCaptions
                     using (var livePriBrush = new SolidBrush(livePrimaryFg))
                     using (var secBrush = new SolidBrush(secondaryFg))
                     using (var errBrush = new SolidBrush(errorAmberFg))
-                    using (var liveDotBrush = new SolidBrush(Color.FromArgb(210, 52, 211, 153)))
+                    using (var liveDotBrush = new SolidBrush(skin.Success))
                     using (var shadowBrush = new SolidBrush(Color.FromArgb(cinema ? 185 : (dark ? 130 : 22), 0, 0, 0)))
                     {
                         for (int i = 0; i < blocks.Count; i++)
@@ -5001,49 +5029,8 @@ namespace DshCaptions
 
         private void CommitBitmapToLayeredWindow(Bitmap bmp, int dstX, int dstY)
         {
-            IntPtr screenDc = Win32.GetDC(IntPtr.Zero);
-            IntPtr memDc = Win32.CreateCompatibleDC(screenDc);
-            IntPtr hBitmap = IntPtr.Zero;
-            IntPtr oldBitmap = IntPtr.Zero;
-
-            try
-            {
-                hBitmap = bmp.GetHbitmap(Color.FromArgb(0));
-                oldBitmap = Win32.SelectObject(memDc, hBitmap);
-
-                var size = new Win32.SIZE(bmp.Width, bmp.Height);
-                var pointSource = new Win32.POINT(0, 0);
-                var topPos = new Win32.POINT(dstX, dstY);
-                var blend = new Win32.BLENDFUNCTION();
-                blend.BlendOp = Win32.AC_SRC_OVER;
-                blend.BlendFlags = 0;
-                blend.SourceConstantAlpha = 255;
-                blend.AlphaFormat = Win32.AC_SRC_ALPHA;
-
-                bool committed = Win32.UpdateLayeredWindow(
-                    Handle,
-                    screenDc,
-                    ref topPos,
-                    ref size,
-                    memDc,
-                    ref pointSource,
-                    0,
-                    ref blend,
-                    Win32.ULW_ALPHA
-                );
-                // UpdateLayeredWindow can bypass the usual WM_WINDOWPOSCHANGED notification.
-                // Read back the new bounds without issuing a second move or resize.
-                if (committed && (Left != dstX || Top != dstY || Width != bmp.Width || Height != bmp.Height))
-                    UpdateBounds();
-                if (!committed) _lastRenderSig = null;
-            }
-            finally
-            {
-                if (oldBitmap != IntPtr.Zero) Win32.SelectObject(memDc, oldBitmap);
-                if (hBitmap != IntPtr.Zero) Win32.DeleteObject(hBitmap);
-                if (memDc != IntPtr.Zero) Win32.DeleteDC(memDc);
-                if (screenDc != IntPtr.Zero) Win32.ReleaseDC(IntPtr.Zero, screenDc);
-            }
+            if (!UiDraw.Publish(Handle, bmp, dstX, dstY)) _lastRenderSig = null;
+            else if (Left != dstX || Top != dstY || Width != bmp.Width || Height != bmp.Height) UpdateBounds();
         }
     }
 

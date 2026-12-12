@@ -1,7 +1,5 @@
-# dsh-captions bundle patch
-# Auto-mounts the host plugin and web settings UI when installed via:
-#   dsh plugin --profile web add ./dsh-captions
+# DSH Scribe web bundle. Avoid starting a second transcription bridge during upgrades.
 - insert:
-    - id: dsh-captions
-      name: 'dsh-captions'
-      disabled: !!js "[...ctx.loader.entries()].some((e) => e.options.name === 'dsh-captions' && e.options.id !== 'dsh-captions' && !e.disabled)"
+    - id: dsh-scribe
+      name: 'dsh-scribe'
+      disabled: !!js "[...ctx.loader.entries()].some((e) => ['dsh-scribe', 'dsh-captions'].includes(e.options.name) && e.options.id !== 'dsh-scribe' && !e.disabled)"

@@ -1,12 +1,15 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Text;
 using System.Windows.Forms;
 
 namespace DshCaptions
 {
-    // An ordinary double-buffered window. Changing text never changes the HWND bounds.
-    internal class MeetingPanel : Form
+    // Layered top-level surfaces keep the text independent from the backdrop.
+    internal abstract class MeetingPanel : Form
     {
         protected readonly float ScaleFactor;
         protected readonly Font Heading, Small;
@@ -28,7 +31,7 @@ namespace DshCaptions
             get
             {
                 var cp = base.CreateParams;
-                cp.ExStyle |= 0x08000080; // WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW
+                cp.ExStyle |= Win32.WS_EX_NOACTIVATE | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_LAYERED;
                 return cp;
             }
         }
@@ -39,8 +42,7 @@ namespace DshCaptions
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             TopMost = true;
-            DoubleBuffered = true;
-            ResizeRedraw = true;
+            SetStyle(ControlStyles.Opaque | ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint, true);
             StartPosition = FormStartPosition.Manual;
             var area = Screen.PrimaryScreen.WorkingArea;
             Location = area.Location;
@@ -53,6 +55,73 @@ namespace DshCaptions
             Size = new Size(Math.Min(Px(w), area.Width - 2 * gap), Math.Min(Px(h), area.Height - 2 * gap));
             Location = new Point(area.Right - Width - gap, area.Top + gap);
         }
+
+        private Bitmap _surface;
+        private bool _queued, _painting;
+        private Point _hot = new Point(-1, -1);
+        protected bool Hot(Rectangle rect) { return rect.Contains(_hot); }
+        protected abstract void DrawSurface(Graphics g);
+
+        // Coalesce streaming text and pointer updates. Moving an unchanged panel needs no new bitmap.
+        protected void QueueFrame()
+        {
+            if (_queued || !Visible || !IsHandleCreated || IsDisposed || Disposing) return;
+            _queued = true;
+            BeginInvoke((MethodInvoker)delegate { _queued = false; RenderFrame(); });
+        }
+
+        private void RenderFrame()
+        {
+            if (_painting || !Visible || IsDisposed || Disposing || !IsHandleCreated || Width < 2 || Height < 2) return;
+            _painting = true;
+            try
+            {
+                if (_surface == null || _surface.Size != Size)
+                {
+                    if (_surface != null) _surface.Dispose();
+                    _surface = new Bitmap(Width, Height, PixelFormat.Format32bppPArgb);
+                }
+                using (var g = Graphics.FromImage(_surface))
+                {
+                    g.Clear(Color.Transparent);
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                    g.TextRenderingHint = TextRenderingHint.AntiAlias;
+                    DrawSurface(g);
+                }
+                if (!UiDraw.Publish(Handle, _surface, Left, Top))
+                    throw new System.ComponentModel.Win32Exception();
+            }
+            finally { _painting = false; }
+        }
+
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (Visible) RenderFrame();
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            QueueFrame();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            if (_surface != null) e.Graphics.DrawImageUnscaled(_surface, 0, 0);
+        }
+
+        private void Track(Point p)
+        {
+            if (ActionAt(_hot) || ActionAt(p))
+            {
+                bool changed = ActionAt(_hot) != ActionAt(p) || Math.Abs(_hot.X - p.X) > Px(10) || Math.Abs(_hot.Y - p.Y) > Px(10);
+                _hot = p;
+                if (changed) QueueFrame();
+            }
+        }
+        protected override void OnMouseLeave(EventArgs e) { Track(new Point(-1, -1)); base.OnMouseLeave(e); }
 
         private AnchorStyles HitEdge(Point p)
         {
@@ -108,7 +177,7 @@ namespace DshCaptions
 
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (!Adjusting || !Capture) { Cursor = CursorAt(e.Location); return; }
+            if (!Adjusting || !Capture) { Cursor = CursorAt(e.Location); Track(e.Location); return; }
             Point cursor = Control.MousePosition;
             int dx = cursor.X - _grab.X, dy = cursor.Y - _grab.Y;
             if (_edge != AnchorStyles.None)
@@ -140,15 +209,22 @@ namespace DshCaptions
 
         protected void LabelText(Graphics g, string value, Font font, Color color, Rectangle rect, bool wrap = false)
         {
-            TextRenderer.DrawText(g, value, font, rect, color, TextFormatFlags.NoPrefix |
-                TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding |
-                (wrap ? TextFormatFlags.WordBreak : TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter));
+            if (rect.Width <= 0 || rect.Height <= 0 || String.IsNullOrEmpty(value)) return;
+            using (var format = new StringFormat(StringFormat.GenericTypographic))
+            using (var ink = new SolidBrush(color))
+            {
+                format.Trimming = StringTrimming.EllipsisCharacter;
+                format.FormatFlags = wrap ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap;
+                format.LineAlignment = wrap ? StringAlignment.Near : StringAlignment.Center;
+                g.DrawString(value, font, ink, rect, format);
+            }
         }
 
         protected override void Dispose(bool disposing)
         {
             if (disposing)
             {
+                if (_surface != null) { _surface.Dispose(); _surface = null; }
                 Heading.Dispose();
                 Body.Dispose();
                 Small.Dispose();
@@ -179,15 +255,15 @@ namespace DshCaptions
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
             DoubleBuffered = TopMost = KeyPreview = true;
-            Size = new Size(S(322), S(346));
+            Size = new Size(S(338), S(370));
             Font = _font = new Font("Microsoft YaHei UI", S(13), GraphicsUnit.Pixel);
-            Caption(Text, 18, 10, 150);
-            var done = new DshFlatButton { Text = "完成", DpiScale = dpi, Bounds = Box(242, 10, 62, 27) };
+            Caption(Text, 46, 12, 155);
+            var done = new DshFlatButton { Name = "done", Text = "完成", DpiScale = dpi, Bounds = Box(256, 12, 64, 28) };
             done.Click += delegate { Close(); };
             Controls.Add(done);
             Slider("meetingWidth", "宽度", 48, 320, 1200);
             Slider("meetingHeight", "高度", 83, 220, 960);
-            Slider("meetingOpacity", "不透明度", 118, 20, 100);
+            Slider("meetingOpacity", "背景不透明度", 118, 20, 100);
             Slider("meetingFontSize", "字号", 153, 12, 32);
             Choice("meetingFontFamily", "字体", 192, new[] {
                 new ComboItem("auto", "自动"), new ComboItem("yahei", "微软雅黑"),
@@ -198,7 +274,7 @@ namespace DshCaptions
             Choice("meetingDisplayMode", "排版", 264, new[] {
                 new ComboItem("bilingual-source-first", "双语 · 原文在上"), new ComboItem("bilingual-trans-first", "双语 · 译文在上"),
                 new ComboItem("source-only", "仅原文"), new ComboItem("translation-only", "仅译文") });
-            var reset = new DshFlatButton { Text = "恢复默认外观和右上角位置", DpiScale = dpi, Bounds = Box(18, 303, 286, 28) };
+            var reset = new DshFlatButton { Text = "恢复默认外观和右上角位置", DpiScale = dpi, Bounds = Box(18, 322, 302, 30) };
             reset.Click += delegate {
                 var d = new OverlayConfig();
                 _apply(new Dictionary<string, object> {
@@ -221,11 +297,13 @@ namespace DshCaptions
 
         private void Slider(string key, string name, int y, int min, int max)
         {
-            Caption(name, 18, y, 62);
+            y += 10;
+            Caption(name, 14, y, 92);
             var slider = new DshSlider { Name = key, AccessibleName = name, DpiScale = _dpi, Minimum = min, Maximum = max,
-                Step = 1, Bounds = Box(83, y, 157, 27) };
+                Step = 1, Bounds = Box(102, y, 151, 27) };
             _sliders.Add(key, slider);
-            _values.Add(key, Caption("", 246, y, 60));
+            _values.Add(key, Caption("", 258, y, 60));
+            _values[key].TextAlign = ContentAlignment.MiddleRight;
             slider.ValueChanged += delegate { _apply(new Dictionary<string, object> { { key, slider.Value } }, false); };
             slider.ValueCommitted += delegate { _apply(new Dictionary<string, object> { { key, slider.Value } }, true); };
             Controls.Add(slider);
@@ -233,9 +311,10 @@ namespace DshCaptions
 
         private void Choice(string key, string name, int y, ComboItem[] options)
         {
-            Caption(name, 18, y, 62);
+            y += 10;
+            Caption(name, 14, y, 92);
             var combo = new DshDarkComboBox { Name = key, AccessibleName = name, DpiScale = _dpi, ItemHeight = S(22),
-                Bounds = Box(83, y, 221, 28), Font = _font };
+                Bounds = Box(102, y, 218, 28), Font = _font };
             combo.Items.AddRange(options);
             _choices.Add(key, combo);
             combo.SelectionChangeCommitted += delegate {
@@ -271,16 +350,20 @@ namespace DshCaptions
             SelectValue("meetingDisplayMode", cfg.meetingDisplayMode);
             if (_dark == dark) return;
             _dark = dark;
-            BackColor = dark ? Color.FromArgb(30, 34, 42) : Color.FromArgb(251, 252, 254);
-            ForeColor = dark ? Color.WhiteSmoke : Color.FromArgb(28, 36, 50);
-            var line = dark ? Color.FromArgb(75, 85, 101) : Color.FromArgb(206, 216, 231);
-            var surface = dark ? Color.FromArgb(45, 51, 61) : Color.FromArgb(240, 244, 250);
-            var hover = dark ? Color.FromArgb(62, 71, 85) : Color.FromArgb(222, 232, 247);
+            var theme = ScribeTheme.For(dark);
+            BackColor = theme.Surface;
+            ForeColor = theme.Ink;
+            var line = theme.Border;
+            var surface = theme.Field;
+            var hover = theme.Hover;
+            foreach (var label in _values.Values) label.ForeColor = theme.AccentText;
             foreach (var slider in _sliders.Values)
             {
                 slider.Dark = dark;
-                slider.TrackColor = slider.ThumbBorderColor = line;
-                slider.FillColor = slider.ThumbColor = dark ? Color.LightSkyBlue : Color.FromArgb(17, 93, 169);
+                slider.TrackColor = theme.Track;
+                slider.FocusColor = theme.AccentText;
+                slider.ThumbBorderColor = BackColor;
+                slider.FillColor = slider.ThumbColor = theme.Accent;
             }
             foreach (var combo in _choices.Values)
             {
@@ -289,18 +372,33 @@ namespace DshCaptions
                 combo.TextColor = combo.ForeColor = ForeColor;
                 combo.HoverColor = hover;
                 combo.BorderColor = line;
+                combo.FocusColor = theme.AccentText;
+                combo.MutedColor = theme.Muted;
             }
             foreach (Control c in Controls)
             {
                 var b = c as DshFlatButton;
                 if (b == null) continue;
-                b.SurfaceColor = surface;
-                b.TextColor = ForeColor;
-                b.HoverColor = hover;
-                b.BorderColor = line;
+                bool primary = b.Name == "done";
+                b.SurfaceColor = primary ? theme.Accent : surface;
+                b.TextColor = primary ? Color.White : theme.Secondary;
+                b.HoverColor = primary ? theme.AccentHover : hover;
+                b.BorderColor = primary ? theme.Accent : line;
+                b.FocusColor = theme.AccentText;
             }
             Win32.ApplyWin11PopupStyle(Handle, dark, line);
             Invalidate(true);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            UiDraw.DrawBrandIcon(e.Graphics, S(18), S(16), S(20), _dark == true, 1);
+            using (var pen = new Pen(ScribeTheme.For(_dark == true).Divider))
+            {
+                e.Graphics.DrawLine(pen, S(18), S(49), Width - S(18), S(49));
+                e.Graphics.DrawLine(pen, S(18), S(196), Width - S(18), S(196));
+            }
         }
 
         protected override void Dispose(bool disposing)
@@ -316,23 +414,22 @@ namespace DshCaptions
         private IList<RenderItem> _items = new List<RenderItem>();
         private string _title, _hint, _badge;
         private long _started;
-        private Color _ink, _muted, _accent, _line, _red;
         private OverlayConfig _config;
         private readonly bool _returnToBar;
         private MeetingAppearance _editor;
         private bool _dark;
         protected override bool Resizable { get { return true; } }
-        protected override int TitleRight { get { return Width - Px(123); } }
-        private Rectangle EndButton { get { return new Rectangle(Width - Px(78), Px(7), Px(70), Px(30)); } }
-        private Rectangle StyleButton { get { return new Rectangle(Width - Px(123), Px(7), Px(40), Px(30)); } }
-        private Rectangle AlternateButton { get { return new Rectangle(Width - Px(102), Height - Px(34), Px(81), Px(26)); } }
+        protected override int TitleRight { get { return Width - Px(139); } }
+        private Rectangle EndButton { get { return new Rectangle(Width - Px(88), Px(9), Px(76), Px(28)); } }
+        private Rectangle StyleButton { get { return new Rectangle(Width - Px(138), Px(9), Px(44), Px(28)); } }
+        private Rectangle AlternateButton { get { return new Rectangle(Width - Px(108), Height - Px(36), Px(88), Px(28)); } }
 
         public MeetingWindow(OverlayConfig config, bool returnToBar) : base(388, 280)
         {
             Text = "DSH 会议纪要";
             _returnToBar = returnToBar;
             Configure(config);
-            _clock.Tick += delegate { Invalidate(new Rectangle(0, 0, Width, Px(43))); };
+            _clock.Tick += delegate { QueueFrame(); };
             _clock.Start();
         }
 
@@ -361,14 +458,12 @@ namespace DshCaptions
                 Body.Dispose();
                 Body = replacement;
             }
-            if (old == null || old.meetingOpacity != next.meetingOpacity)
-                Opacity = next.meetingOpacity / 100.0;
             var theme = next.Clone();
             theme.overlayTheme = next.meetingTheme;
             bool dark = theme.ResolveDark();
             if (old == null || _dark != dark) SetTheme(dark);
             if (_editor != null && !_editor.IsDisposed) _editor.Sync(_config, _dark);
-            Invalidate();
+            QueueFrame();
         }
 
         protected override void SaveBounds()
@@ -405,14 +500,7 @@ namespace DshCaptions
         public void SetTheme(bool dark)
         {
             _dark = dark;
-            BackColor = dark ? Color.FromArgb(30, 34, 42) : Color.FromArgb(251, 252, 254);
-            _ink = dark ? Color.WhiteSmoke : Color.FromArgb(28, 36, 50);
-            _muted = dark ? Color.FromArgb(171, 184, 205) : Color.FromArgb(89, 101, 123);
-            _accent = dark ? Color.FromArgb(126, 201, 255) : Color.FromArgb(17, 93, 169);
-            _line = dark ? Color.FromArgb(61, 69, 83) : Color.FromArgb(219, 225, 233);
-            _red = dark ? Color.LightSalmon : Color.FromArgb(190, 49, 61);
-            Win32.ApplyWin11PopupStyle(Handle, dark, _line);
-            Invalidate();
+            QueueFrame();
         }
 
         public void Display(IList<RenderItem> entries, string hint, string title, string badge, long started)
@@ -422,7 +510,7 @@ namespace DshCaptions
             _title = String.IsNullOrWhiteSpace(title) ? "会议纪要" : title;
             _badge = badge;
             _started = started;
-            Invalidate();
+            QueueFrame();
         }
 
         protected override bool ActionAt(Point p)
@@ -448,29 +536,37 @@ namespace DshCaptions
             base.OnFormClosing(e);
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void DrawSurface(Graphics g)
         {
-            var g = e.Graphics;
-            int x = Px(17), w = Width - 2 * x, bottom = Height - Px(36);
-            using (var pen = new Pen(_line))
+            var t = ScribeTheme.For(_dark);
+            t.Panel(g, new RectangleF(1, 1, Width - 2, Height - 2), ScaleFactor, _config.meetingOpacity, _config.meetingTheme == "cinema");
+            int x = Px(17), w = Width - 2 * x, bottom = Height - Px(43);
+            using (var pen = new Pen(Color.FromArgb(_dark ? 50 : 36, t.Secondary), Math.Max(1, Px(1))))
             {
-                g.DrawLine(pen, x, Px(44), Width - x, Px(44));
+                g.DrawLine(pen, x, Px(46), Width - x, Px(46));
                 g.DrawLine(pen, x, bottom, Width - x, bottom);
-                for (int n = 5; n < 16; n += 4)
-                    g.DrawLine(pen, Width - Px(n), Height - Px(4), Width - Px(4), Height - Px(n));
+                for (int n = 7; n <= 15; n += 4)
+                    g.DrawLine(pen, Width - Px(n + 3), Height - Px(6), Width - Px(6), Height - Px(n + 3));
             }
-            using (var brush = new SolidBrush(_red)) g.FillEllipse(brush, x, Px(18), Px(8), Px(8));
+            UiDraw.DrawBrandIcon(g, Px(14), Px(13), Px(20), _dark, 1);
             var elapsed = TimeSpan.FromMilliseconds(_started > 0 ?
                 Math.Max(0, (DateTime.UtcNow.Ticks - 621355968000000000L) / 10000 - _started) : 0);
-            LabelText(g, _title, Heading, _ink, new Rectangle(Px(34), 0, Width - Px(235), Px(44)));
-            LabelText(g, elapsed.ToString(@"hh\:mm\:ss"), Small, _muted, new Rectangle(Width - Px(193), 0, Px(66), Px(44)));
-            LabelText(g, "外观", Small, _accent, StyleButton);
-            LabelText(g, _returnToBar ? "结束并返回" : "结束记录", Small, _red, EndButton);
-            LabelText(g, _returnToBar ? "结束并收起" : "结束并转字幕", Small, _accent, AlternateButton);
-            LabelText(g, _badge ?? "", Small, _muted, new Rectangle(x, bottom, Width - Px(125), Height - bottom));
-            int y = Px(54);
+            int clock = Width - Px(217);
+            LabelText(g, _title, Heading, t.Ink, new Rectangle(Px(42), 0, clock - Px(48), Px(46)));
+            using (var brush = new SolidBrush(Color.FromArgb(237, 78, 98))) g.FillEllipse(brush, clock, Px(20), Px(7), Px(7));
+            LabelText(g, elapsed.ToString(@"hh\:mm\:ss"), Small, t.Secondary, new Rectangle(clock + Px(12), 0, Px(65), Px(46)));
+            ScribeTheme.Button(g, StyleButton, ScaleFactor, Small, "外观", Hot(StyleButton) ? t.Accent : t.Tint, Hot(StyleButton) ? Color.White : t.AccentText);
+            ScribeTheme.Button(g, EndButton, ScaleFactor, Small, _returnToBar ? "结束并返回" : "结束记录",
+                Hot(EndButton) ? Color.FromArgb(183, 42, 62) : t.DangerTint, Hot(EndButton) ? Color.White : t.Danger);
+            ScribeTheme.Button(g, AlternateButton, ScaleFactor, Small, _returnToBar ? "结束并收起" : "结束并转字幕",
+                Hot(AlternateButton) ? t.Tint : Color.Transparent, t.AccentText);
+            LabelText(g, _badge ?? "", Small, t.Muted, new Rectangle(x, bottom, Width - Px(135), Height - bottom));
+            int y = Px(55);
             if (_items.Count == 0)
-                LabelText(g, String.IsNullOrEmpty(_hint) ? "等待会议发言…" : _hint, Body, _muted, new Rectangle(x, y, w, bottom - y), true);
+            {
+                string hint = String.IsNullOrEmpty(_hint) ? "等待会议发言…" : _hint;
+                LabelText(g, hint, Body, t.Muted, new Rectangle(x, y, w, bottom - y), true);
+            }
 
             // Latest utterance stays at a fixed reading position, older lines fill the remaining space.
             for (int i = _items.Count - 1; i >= 0 && bottom - y >= Body.Height + Px(28); i--)
@@ -480,7 +576,9 @@ namespace DshCaptions
                 string name = String.IsNullOrEmpty(row.speaker) ? (row.isLive ? "正在听写" : "发言") : row.speaker;
                 if (row.pending) name += "  ·  翻译中";
                 if (!String.IsNullOrEmpty(row.error)) name += "  ·  翻译失败";
-                LabelText(g, name, Small, _muted, new Rectangle(x, y, w, Px(20)));
+                using (var dot = new SolidBrush(latest ? t.Success : t.Track))
+                    g.FillEllipse(dot, x, y + Px(7), Px(6), Px(6));
+                LabelText(g, name, Small, latest ? t.Muted : t.Secondary, new Rectangle(x + Px(12), y, w - Px(12), Px(20)));
                 y += Px(23);
                 string src = row.sourceText, tr = row.translatedText;
                 string mode = _config.meetingDisplayMode;
@@ -495,11 +593,15 @@ namespace DshCaptions
                     int available = bottom - y - Px(3);
                     if (j == 0 && !String.IsNullOrEmpty(lines[1]) && available >= Body.Height * 2 + Px(4))
                         available -= Body.Height + Px(4);
-                    int height = TextRenderer.MeasureText(g, s, Body, new Size(w, Int32.MaxValue),
-                        TextFormatFlags.NoPadding | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                    int height;
+                    using (var sf = new StringFormat(StringFormat.GenericTypographic))
+                    {
+                        sf.FormatFlags = StringFormatFlags.LineLimit;
+                        height = (int)Math.Ceiling(g.MeasureString(s, Body, w, sf).Height);
+                    }
                     int limit = latest ? Math.Max(1, available / Body.Height) : 1;
                     height = Math.Min(Math.Min(height, Body.Height * limit), available);
-                    LabelText(g, s, Body, !latest ? _muted : (s == row.sourceText ? _ink : _accent),
+                    LabelText(g, s, Body, !latest ? t.Secondary : (s == row.sourceText ? t.Ink : t.AccentText),
                         new Rectangle(x, y, w, height), true);
                     y += height + Px(4);
                 }

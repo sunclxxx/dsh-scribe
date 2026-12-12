@@ -188,6 +188,13 @@ test("the desktop switch controls standby, and the caption close button keeps de
   t.after(() => host.cleanup());
   const state = async () => (await host.invokeApi("GET", "/state")).data.status;
   const toggle = async body => host.invokeApi("POST", "/toggle", body);
+  let desktop;
+  await host.emitHostEvent("desktop/tray-controls", entry => { desktop = entry; });
+  assert.equal(desktop.id, "dsh-scribe");
+  assert.equal(desktop.zh, "听译助手");
+  assert.deepEqual(desktop.aliases, ["dsh-captions"]);
+  assert.equal(desktop.read(), true);
+  assert.throws(() => desktop.set({ enabled: true }), /Invalid desktop switch/);
   assert.equal((await state()).mode, "background");
   assert.equal((await state()).monitoring, true);
   assert.equal(loadSettings().enabled, false);
@@ -195,7 +202,8 @@ test("the desktop switch controls standby, and the caption close button keeps de
   watcher.accept();
   await tick();
   assert.equal((await state()).mode, "off");
-  const on = (await toggle({ enabled: true })).data.status;
+  await desktop.set(true);
+  const on = await state();
   assert.equal(on.running, true);
   assert.equal(on.captionsVisible, false);
   assert.deepEqual(launched, []);

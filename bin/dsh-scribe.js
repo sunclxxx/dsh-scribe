@@ -3,12 +3,12 @@ import { loadSettings } from "../lib/defaults.js";
 import { ensureOverlayExecutable, getRuntimeStatus } from "../lib/runtime-builder.js";
 
 function printHelp() {
-  console.log(`dsh-captions - Real-time bilingual live captions & AI translation plugin for DeepSeek Harness
+  console.log(`DSH Scribe · 听译助手 — Live captions, translation and AI meeting notes for DeepSeek Harness
 
 Usage:
-  dsh-captions build    Compile or rebuild ~/.dsh/dsh-captions/DshCaptions.exe
-  dsh-captions status   Print runtime and settings status
-  dsh-captions -h       Show this help
+  dsh-scribe build    Compile or rebuild ~/.dsh/dsh-captions/DshCaptions.exe
+  dsh-scribe status   Print runtime and settings status
+  dsh-scribe -h       Show this help
 `);
 }
 
@@ -50,6 +50,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[dsh-captions]", err instanceof Error ? err.message : String(err));
+  console.error("[dsh-scribe]", err instanceof Error ? err.message : String(err));
   process.exit(1);
 });

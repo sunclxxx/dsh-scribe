@@ -1,27 +1,33 @@
 <p align="left">
-  <img src="./icon.svg" width="56" height="56" alt="dsh-captions pixel-art whale with soundwave ring" />
+  <img src="./icon.svg" width="56" height="56" alt="DSH Scribe 原版像素鲸鱼与声波图标" />
 </p>
 
-# dsh-captions
+# 听译助手 · DSH Scribe
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](./LICENSE)
 [![Platform: Windows 11](https://img.shields.io/badge/Platform-Windows%2011%2022H2%2B-111114.svg)](#环境要求)
 [![DSH Plugin](https://img.shields.io/badge/DeepSeek%20Harness-Plugin-111114.svg)](#安装方式)
 [![npm dependencies](https://img.shields.io/badge/npm_dependencies-0-111114.svg)](#环境要求)
 
-**面向 DeepSeek Harness (`dsh`) 的实时双语字幕与流式翻译插件。**
+**在 DeepSeek Harness 中看实时双语字幕、整理会议记录、区分说话人并生成带原文引用的 AI 总结。**
 
-Windows 11 实时字幕在本机把系统音频识别为文字，麦克风可在系统字幕菜单中开启。插件读取识别文本，将双语字幕显示在桌面置顶悬浮窗和 **DSH「设置 → 实时字幕」** 页面。开启 AI 翻译后，字幕原文、选定的上下文和术语提示会交给所选 DSH 模型。云端或本地推理由该模型的服务商配置决定。[Windows 实时字幕说明](https://support.microsoft.com/en-us/accessibility/windows/use-live-captions-to-better-understand-audio)
+Windows 11 实时字幕在本机把系统音频识别为文字，麦克风可在系统字幕菜单中开启。插件读取识别文本，将双语字幕显示在桌面置顶悬浮窗和 **DSH「设置 → 听译助手」** 页面。开启 AI 翻译后，字幕原文、选定的上下文和术语提示会交给所选 DSH 模型。云端或本地推理由该模型的服务商配置决定。[Windows 实时字幕说明](https://support.microsoft.com/en-us/accessibility/windows/use-live-captions-to-better-understand-audio)
 
-**0.5.0** 默认在托盘待命，桌面上无需常驻字幕栏。可以直接打开[会议纪要小窗](#会议记录与总结)，也可以从字幕栏一键切换。会议窗的尺寸、位置、字体和透明度独立保存。参见[窗口预览、测试与局限](./docs/实时字幕项目评估.md)。
+**0.6.0** 将「实时字幕」更名为 **听译助手**，安装包和仓库名改为 `dsh-scribe`。字幕栏、会议窗、入会提醒和设置使用统一的浅色与深色界面，沿用原像素鲸鱼图标。拖低不透明度时，只有窗体背景变淡，文字和操作按钮保持清晰。查看[窗口预览与验证记录](./docs/实时字幕项目评估.md)。
+
+![字幕栏和会议纪要快捷入口](./docs/caption-toolbar.png)
+
+![浅色会议窗](./docs/meeting-light.png) ![深色会议窗](./docs/meeting-dark.png)
+
+## 选择使用方式
 
 | 想做什么 | 如何操作 |
 | --- | --- |
-| 平时只收腾讯会议提醒 | 保持 DSH 服务运行，在「设置 → 实时字幕」开启「后台待命」和「腾讯会议入会提醒」，关闭「随 DSH 启动时自动开启实时字幕」。 |
-| 只开会议纪要 | 从系统托盘「DSH 字幕与会议」或「设置 → 实时字幕」点击「开始会议纪要」。也可在入会提示中确认开始。 |
+| 平时只收腾讯会议提醒 | 保持 DSH 服务运行，在「设置 → 听译助手」开启「后台待命」和「腾讯会议入会提醒」，关闭「随 DSH 启动时自动开启实时字幕」。 |
+| 只开会议纪要 | 从系统托盘「听译助手」或「设置 → 听译助手」点击「开始会议纪要」。也可在入会提示中确认开始。 |
 | 从字幕切到会议 | 确认参会者同意后，鼠标移到已解锁的字幕栏，点击「会议纪要」。立即开始记录，普通字幕栏随即隐藏。 |
 | 只看普通字幕 | 托盘选择「显示字幕栏」。关闭字幕栏会停止普通字幕识别，保留原有的后台待命设置。 |
-| 完全停用 | 先结束会议，再从托盘选择「关闭字幕并退出待命」，或关闭 WebDesk 托盘里的「实时字幕」插件开关。再次打开该开关只进入待命。 |
+| 完全停用 | 先结束会议，再从托盘选择「关闭字幕并退出待命」。下次可在「设置 → 听译助手」重新打开待命。 |
 
 ---
 
@@ -39,7 +45,7 @@ Windows 11 实时字幕在本机把系统音频识别为文字，麦克风可在
   - 待命进程提供托盘菜单。关闭入会提醒会停止检查会议窗口，保留菜单。关闭后台待命或退出 DSH 服务后，该进程退出。待命期间不启动听写、翻译或声音分析。只有开始会议记录并启用了说话人区分，才会加载本机声音模型。
 - **系统字幕与历史记录**
   - 使用 UI Automation 读取 Windows 实时字幕的滚动文本。默认隐藏系统字幕条，首次下载语音包时会显示系统提示。
-  - 设置页支持实时同步、断线重连、术语提示、测试翻译、复制和导出 `.srt` / `.md` / `.txt`。使用 [WebDesk](https://github.com/sunclxxx/dsh-webdesk) 时，只要后台服务还在运行，关闭前端窗口后桌面字幕和入会提醒仍可使用。
+  - 设置页支持实时同步、断线重连、术语提示、测试翻译、复制和导出 `.srt` / `.md` / `.txt`。只要 DSH 服务还在运行，关闭前端窗口后桌面字幕和入会提醒仍可使用。
 
 ---
 
@@ -53,30 +59,41 @@ Windows 11 实时字幕在本机把系统音频识别为文字，麦克风可在
 
 ## 安装方式
 
-一行命令即可安装到 `dsh` 的 `web` Profile，适用于 `dsh web` 与 WebDesk。
+### 全新安装
+
+将插件安装到 `dsh web` 使用的 `web` 配置。
 
 ```bash
-dsh plugin --profile web add github:sunclxxx/dsh-captions
+dsh plugin --profile web add github:sunclxxx/dsh-scribe
 ```
 
 如需从本地克隆目录安装：
 
 ```bash
-git clone https://github.com/sunclxxx/dsh-captions.git
-cd dsh-captions
+git clone https://github.com/sunclxxx/dsh-scribe.git
+cd dsh-scribe
 dsh plugin --profile web add "file:."
 ```
 
-安装或升级完成后，先结束正在进行的记录，再重启 `dsh web` 或在 WebDesk 托盘选择 **「重启服务」**。首次加载会自动编译原生程序。若旧版已开启「随 DSH 启动时自动开启实时字幕」，升级后会保留这一选择，可在 **设置 → 实时字幕** 关闭。
+首次使用前重启 `dsh web`。默认在系统托盘待命，按需编译原生程序。在 **设置 → 听译助手** 选择显示字幕或开始会议。通过 `desktop` 配置使用 DSH Electron 时，请在宿主的插件管理界面操作。
 
-> `desktop` Profile 由 DSH Electron 桌面端内部管理，请通过 Electron 应用内插件管理安装或使用 `dsh web` / WebDesk。
+### 从 dsh-captions 升级
+
+先结束会议记录，导出需要保留的普通字幕历史并退出当前 `dsh web`。若已安装 `dsh-scribe`，无需重复操作。旧版通过 `web` 配置安装的用户可运行以下两条命令，然后重新启动宿主。
+
+```bash
+dsh plugin --profile web remove dsh-captions
+dsh plugin --profile web add github:sunclxxx/dsh-scribe
+```
+
+继续使用原有的 `~/.dsh/dsh-captions/` 数据目录，已有位置、外观、术语、会议档案和说话人模型均可沿用。保留原命令别名 `dsh-captions` 和原有脚本接口。请避免在同一配置中同时启用新旧两个包。
 
 ---
 
 ## 悬浮窗与首次使用指南
 
 1. **首次开启离线语音识别**：
-   - 点击 DSH「设置 → 实时字幕」顶部的 **「开启实时字幕」**；
+   - 点击 DSH「设置 → 听译助手」顶部的 **「开启实时字幕」**；
    - 若当前 Windows 11 尚未下载对应语言的离线语音包，插件会自动放行系统原生提示窗口，请点击系统提示中的「同意 / 下载」完成初始化，之后原生字幕条会自动静默隐藏。
 2. **悬浮窗直接操作（无需切回 DSH）**：
    - **移动与缩放**：拖动卡片主体任意位置即可自由摆放（自动记忆多屏坐标，点击工具栏居中或 DSH「重置位置」可回到屏幕底部中央）；拖动卡片左/右边缘可直接调整宽度；
@@ -87,7 +104,7 @@ dsh plugin --profile web add "file:."
 
 ## 模型测速与推荐
 
-进入 **DSH → 设置 → 实时字幕 → 模型测速**，勾选希望比较的服务商和模型，选择 1–3 轮，核对请求数量后点击「开始测速」。每批最多 100 个模型，可按名称筛选。可以先在字幕设置中指定目录外的模型 ID，刷新后再测速。
+进入 **DSH → 设置 → 听译助手 → 模型测速**，勾选希望比较的服务商和模型，选择 1–3 轮，核对请求数量后点击「开始测速」。每批最多 100 个模型，可按名称筛选。可以先在字幕设置中指定目录外的模型 ID，刷新后再测速。
 
 - 每轮使用同一句固定样例对比各模型。目标为英语时使用中文，其余语言使用英语。测速采用自动思考档位，绕过翻译缓存，不携带个人字幕、术语、自定义提示词或历史记录。服务商可能按请求收费。
 - 按轮次依次请求，每次最多等待 12 秒。先比较通过率，再比较首字耗时中位数 × 70% 与完成耗时中位数 × 30% 的加权和，越低越靠前。通过条件包含正常结束、保留数字、符合目标文字特征和未直接照抄原文。样例很短，实际翻译质量需另行核对。
@@ -109,7 +126,7 @@ training set = 训练集
 
 ## 会议记录与总结
 
-1. 在 **DSH → 设置 → 实时字幕 → 会议记录** 中填写可选的会议名，点击 **开始记录**。请先确认参会者同意。只需本地原文时请关闭 AI 翻译。开启翻译会把字幕及所需上下文发给当前翻译模型。
+1. 在 **DSH → 设置 → 听译助手 → 会议记录** 中填写可选的会议名，点击 **开始记录**。请先确认参会者同意。只需本地原文时请关闭 AI 翻译。开启翻译会把字幕及所需上下文发给当前翻译模型。
 2. 会议窗默认在主屏工作区右上角，上方和右侧各留 32 个逻辑像素。最近的发言排在上方，原文和译文在窗内换行。**离开会议时请手动结束记录**。从字幕栏切入时，点「结束并返回」恢复字幕，点「结束并收起」停止识别。直接开会时，点「结束记录」关闭小窗和识别进程，或点「结束并转字幕」继续看普通字幕。两种入口都保留原有待命偏好。
 3. 本场内容独立于普通字幕历史和导出。清空普通历史不会打断会议。原文在定稿时写入，晚到的译文会补写。测试翻译和测速样例不会写入会议。记录列表可查看最近 200 句，或导出完整 Markdown、TXT、SRT。删除会议需要二次确认。
 4. 结束后可在「为说话人命名」里根据发言示例填写姓名，清空后恢复编号。改名仅对此次会议生效。选择总结模型和输出语言，核对预计调用次数后点击「生成会议总结」。**这一步会把整场会议的原文及说话人标签发给所选模型**。长会议按约 6000 字符分段，再每三份合并一次。改名后可重新生成总结。取消或失败会保留上次完成的总结，已提交的请求可能产生费用。
@@ -119,17 +136,21 @@ training set = 训练集
 
 ### 调整会议窗
 
-拖动标题栏移动，拖动任意边缘或角落缩放。点小窗右上角「外观」可预览、修改或恢复默认外观和右上角位置。会前也可在 **设置 → 实时字幕 → 会议记录 → 会议窗外观** 中调整。这些选项只影响会议窗，下一次打开会沿用。
+拖动标题栏移动，拖动任意边缘或角落缩放。点小窗右上角「外观」可预览、修改或恢复默认外观和右上角位置。会前也可在 **设置 → 听译助手 → 会议记录 → 会议窗外观** 中调整。这些选项只影响会议窗，下一次打开会沿用。
 
 | 项目 | 默认值 | 可选范围 |
 | --- | --- | --- |
 | 宽 × 高 | 388 × 280 | 宽 320–1200，高 220–960 个逻辑像素，实际大小受可用屏幕范围限制 |
-| 整窗不透明度 | 96% | 20%–100% |
+| 背景不透明度 | 96% | 20%–100%，字幕、发言人标签和按钮保持清晰 |
 | 正文 | 自动，14 px | 12–32 px，可选微软雅黑、HarmonyOS Sans SC、思源黑体或思源宋体 |
 | 主题 | 跟随 DSH | 跟随 DSH、浅色、深色 |
 | 排版 | 双语，原文在上 | 双语可切换顺序，也可以仅原文或仅译文 |
 
+![会议窗外观设置](./docs/meeting-appearance.png)
+
 ### 腾讯会议入会提醒
+
+![入会确认提示](./docs/meeting-prompt.png)
 
 **后台待命** 和 **腾讯会议入会提醒** 默认开启。DSH 加载插件后即可检测，普通字幕可以保持关闭。检测进程每 3 秒在本机检查 `wemeetapp` 窗口的标题、窗口类和可见的入会控件。连续两次检测到会议后，右上角会询问是否开始，点击「暂不开启」或等待 40 秒均跳过。连续四次未检测到会议才会重置提醒。检测阶段不启动声音分析，不向宿主发送窗口标题或参会者信息。
 
@@ -151,7 +172,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bin\setup-speakers.ps1
 
 ## 延迟调节
 
-打开 **DSH → 设置 → 实时字幕**。看直播时，如果原文已经出现、待译句数却不断增加，可以打开 **实时优先**。会议或技术讲座更依赖上下文时，建议沿用默认逐句翻译。
+打开 **DSH → 设置 → 听译助手**。看直播时，如果原文已经出现、待译句数却不断增加，可以打开 **实时优先**。会议或技术讲座更依赖上下文时，建议沿用默认逐句翻译。
 
 | 选项 | 默认值 | 如何选择 |
 | --- | --- | --- |
@@ -166,16 +187,16 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\bin\setup-speakers.ps1
 ## 项目结构
 
 ```text
-dsh-captions/
+dsh-scribe/
 ├── icon.svg               # 像素风 DSH 小鲸鱼 + 环绕声波插件图标（40×40 crispEdges）
 ├── package.json           # DSH 插件清单（无额外 npm 运行时依赖）
 ├── cordis.patch.yml       # Cordis 挂载补丁
 ├── bin/
-│   ├── dsh-captions.js    # CLI（build / status）
+│   ├── dsh-scribe.js    # CLI（build / status）
 │   └── setup-speakers.ps1 # 安装可选的本机声音模型
 ├── lib/
 │   ├── index.js           # DSH 后端服务、HTTP/SSE 路由、翻译调度与 IPC 协调
-│   ├── client.js          # DSH「设置 → 实时字幕」原生 Codex 风格 React 面板
+│   ├── client.js          # DSH「设置 → 听译助手」React 设置页与工具面板
 │   ├── translator.js      # 全模型发现、动态 reasoningEffort 路由、流式翻译与缓存
 │   ├── benchmarks.js      # 固定样例测速、筛选与推荐
 │   ├── scenes.js          # 场景预设、术语匹配、增量修订
@@ -205,15 +226,17 @@ dsh-captions/
 ```bash
 npm test                        # 运行全套单元测试与集成测试
 npm run benchmark               # 回放固定字幕和模拟模型流，不需要云端账号
-node bin/dsh-captions.js build  # 编译或重编 ~/.dsh/dsh-captions/DshCaptions.exe
-node bin/dsh-captions.js status # 查看编译状态与当前配置
+node bin/dsh-scribe.js build  # 编译或重编 ~/.dsh/dsh-captions/DshCaptions.exe
+node bin/dsh-scribe.js status # 查看编译状态与当前配置
 ```
 
 ---
 
-### 0.5.0 开关接口变更
+### 桌面开关与兼容接口
 
-在已授权的 DSH 会话中，`POST /dsh-captions/api/toggle` 的默认目标与 WebDesk 插件开关一致。`{"enabled":true}` 进入待命，`{"enabled":false}` 关闭字幕和待命。正在记录时请先结束会议。**原有脚本若只控制字幕栏，请改传 `{"target":"captions","enabled":true}` 或 `{"target":"captions","enabled":false}`**。
+听译助手通过 DSH 的进程内事件 `desktop/tray-controls` 提供可选的布尔开关。未使用该功能时，独立托盘、字幕、翻译和会议记录均可正常使用。
+
+在已授权的 DSH 会话中，`POST /dsh-captions/api/toggle` 的默认目标是桌面插件开关。`{"enabled":true}` 进入待命，`{"enabled":false}` 关闭字幕和待命。正在记录时请先结束会议。**原有脚本若只控制字幕栏，请改传 `{"target":"captions","enabled":true}` 或 `{"target":"captions","enabled":false}`**。
 
 `GET /dsh-captions/api/state` 返回的 `status.running` 表示桌面插件正在运行。`status.captionsVisible` 表示普通字幕栏可见，`status.backgroundRunning` 表示待命进程已启动或正在启动，`status.monitoring` 表示已启用会议检测且进程就绪。`status.mode` 可取 `off`、`background`、`captions`、`meeting`。
 

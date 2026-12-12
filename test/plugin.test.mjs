@@ -162,7 +162,7 @@ describe("1. lib/defaults.js — sanitization, export, persistence", () => {
       { sourceText: "Only source line.", translatedText: "", startedAt: 2000, createdAt: 1700000001000 }
     ];
     const mdOut = exportHistoryText(sample, "md");
-    assert.match(mdOut, /^# DSH 实时字幕记录/);
+    assert.match(mdOut, /^# 听译助手 · 实时字幕记录/);
     assert.match(mdOut, /- \*\*\[\d{2}:\d{2}:\d{2}\]\*\* 你好世界。\n  > Hello world\./);
     assert.match(mdOut, /- \*\*\[\d{2}:\d{2}:\d{2}\]\*\* Only source line\./);
 
@@ -2329,7 +2329,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
     };
 
     vm.runInNewContext(clientCode, sandbox);
-    assert.ok(loadedClientModule && loadedClientModule.id === "dsh-captions");
+    assert.ok(loadedClientModule && loadedClientModule.id === "dsh-scribe");
 
     // Minimal deterministic React hook & VDOM runner
     const hooks = [];
@@ -2438,7 +2438,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
 
     const settingsSlot = registeredSlots.find((s) => s.meta.name === "settings.section");
     assert.ok(settingsSlot);
-    assert.equal(settingsSlot.meta.label(), "实时字幕");
+    assert.equal(settingsSlot.meta.label(), "听译助手");
 
     function renderNow() {
       renderQueued = false;
@@ -2559,7 +2559,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       await click("会议记录");
       assert.ok(ui.findAll(n => n.props?.["aria-label"] === "腾讯会议入会提醒").length);
       await input("会议正文字号", "19");
-      await input("会议窗不透明度", "72");
+      await input("会议窗背景不透明度", "72");
       await input("会议主题", "light");
       await new Promise(resolve => setTimeout(resolve, 350));
       await ui.flush(2);

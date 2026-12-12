@@ -17,20 +17,21 @@ namespace DshCaptions
     {
         private readonly Rectangle _yes, _no;
         private string _notice;
-        public MeetingPrompt(string notice) : base(370, 163)
+        private bool _dark;
+        public MeetingPrompt(string notice, bool dark) : base(378, 178)
         {
-            Text = "DSH 入会提醒";
-            BackColor = Color.FromArgb(250, 252, 255);
+            Text = "听译助手 · 入会提醒";
             _notice = notice;
-            _yes = new Rectangle(Width - Px(126), Px(112), Px(108), Px(34));
-            _no = new Rectangle(Width - Px(232), Px(112), Px(96), Px(34));
-            Win32.ApplyWin11PopupStyle(Handle, false, Color.FromArgb(214, 223, 236));
+            _dark = dark;
+            _yes = new Rectangle(Width - Px(128), Px(126), Px(110), Px(34));
+            _no = new Rectangle(Width - Px(234), Px(126), Px(96), Px(34));
         }
 
-        public void UpdateNotice(string notice)
+        public void UpdateNotice(string notice, bool dark)
         {
             _notice = notice;
-            Invalidate();
+            _dark = dark;
+            QueueFrame();
         }
 
         protected override bool ActionAt(Point p) { return _yes.Contains(p) || _no.Contains(p); }
@@ -41,18 +42,55 @@ namespace DshCaptions
             if (_yes.Contains(p) || _no.Contains(p)) Close();
         }
 
-        protected override void OnPaint(PaintEventArgs e)
+        protected override void DrawSurface(Graphics g)
         {
-            var g = e.Graphics;
-            LabelText(g, "已进入腾讯会议，开启会议纪要？", Heading, Color.FromArgb(25, 36, 51),
-                new Rectangle(Px(18), Px(10), Width - Px(36), Px(31)));
-            LabelText(g, _notice, Small, Color.FromArgb(73, 90, 116),
-                new Rectangle(Px(18), Px(46), Width - Px(36), Px(62)), true);
-            using (var brush = new SolidBrush(Color.FromArgb(23, 93, 177))) g.FillRectangle(brush, _yes);
-            var yes = _yes; yes.Offset(Px(23), 0);
-            var no = _no; no.Offset(Px(14), 0);
-            LabelText(g, "开始记录", Body, Color.White, yes);
-            LabelText(g, "暂不开启", Body, Color.DimGray, no);
+            var t = ScribeTheme.For(_dark);
+            t.Panel(g, new RectangleF(1, 1, Width - 2, Height - 2), ScaleFactor, 100, false);
+            UiDraw.DrawBrandIcon(g, Px(18), Px(16), Px(22), _dark, 1);
+            LabelText(g, "听译助手  ·  腾讯会议", Small, t.Muted, new Rectangle(Px(48), Px(14), Width - Px(60), Px(25)));
+            LabelText(g, "已进入会议，开启会议纪要？", Heading, t.Ink, new Rectangle(Px(18), Px(45), Width - Px(36), Px(25)));
+            LabelText(g, _notice, Small, t.Secondary, new Rectangle(Px(18), Px(74), Width - Px(36), Px(48)), true);
+            ScribeTheme.Button(g, _yes, ScaleFactor, Body, "开始记录", Hot(_yes) ? t.AccentHover : t.Accent, Color.White);
+            ScribeTheme.Button(g, _no, ScaleFactor, Body, "暂不开启", Hot(_no) ? t.Hover : t.Field, t.Secondary);
+        }
+    }
+
+    internal sealed class ScribeMenuRenderer : ToolStripProfessionalRenderer
+    {
+        private readonly ScribeTheme _theme;
+        public ScribeMenuRenderer(ScribeTheme theme) { _theme = theme; RoundedEdges = false; }
+        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(_theme.Surface); }
+        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
+        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+        {
+            using (var p = new Pen(_theme.Border)) e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
+        }
+        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
+        {
+            if (!e.Item.Enabled || !e.Item.Selected) return;
+            float scale = e.Item.Height / 34f;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var shape = UiDraw.CreateRounded(new RectangleF(4, 1, e.Item.Width - 8, e.Item.Height - 2), 8 * scale))
+            using (var fill = new SolidBrush((string)e.Item.Tag == "quit" ? _theme.DangerTint : _theme.Tint))
+                e.Graphics.FillPath(fill, shape);
+        }
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = !e.Item.Enabled ? _theme.Muted : (string)e.Item.Tag == "quit" ? _theme.Danger :
+                e.Item.Selected ? _theme.AccentText : _theme.Ink;
+            base.OnRenderItemText(e);
+        }
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            using (var p = new Pen(_theme.Divider)) e.Graphics.DrawLine(p, 10, e.Item.Height / 2, e.Item.Width - 10, e.Item.Height / 2);
+        }
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            var b = e.ImageRectangle;
+            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+            using (var p = new Pen(_theme.AccentText, 2))
+                e.Graphics.DrawLines(p, new[] { new PointF(b.Left + b.Width * .2f, b.Top + b.Height * .5f),
+                    new PointF(b.Left + b.Width * .43f, b.Top + b.Height * .75f), new PointF(b.Left + b.Width * .9f, b.Top + b.Height * .25f) });
         }
     }
 
@@ -79,7 +117,7 @@ namespace DshCaptions
 
         private ToolStripMenuItem Item()
         {
-            var item = new ToolStripMenuItem();
+            var item = new ToolStripMenuItem { Padding = new Padding(3, 7, 10, 7) };
             item.Click += delegate {
                 IpcOut.Send(new Dictionary<string, object> { { "type", "tray_action" }, { "action", item.Tag } });
             };
@@ -90,6 +128,9 @@ namespace DshCaptions
         public StandbyTray()
         {
             _icon = TrayIcon();
+            _menu.ShowImageMargin = false;
+            _menu.ShowCheckMargin = true;
+            _menu.Padding = new Padding(1, 5, 1, 5);
             _meeting = Item();
             _bar = Item();
             _menu.Items.Add(new ToolStripSeparator());
@@ -101,9 +142,15 @@ namespace DshCaptions
             };
         }
 
-        public void Sync(bool recording, bool captions, bool monitor)
+        private bool? _dark;
+        public void Sync(bool recording, bool captions, bool monitor, bool dark)
         {
-            _tray.Text = "DSH 字幕与会议 · " + (recording ? "会议记录中" : captions ? "字幕已开启" :
+            if (_dark != dark)
+            {
+                _dark = dark;
+                _menu.Renderer = new ScribeMenuRenderer(ScribeTheme.For(dark));
+            }
+            _tray.Text = "听译助手 · " + (recording ? "会议记录中" : captions ? "字幕已开启" :
                 (monitor ? "后台待命，腾讯会议提醒已开" : "后台待命，入会提醒已关"));
             _meeting.Text = recording ? "结束会议记录" : "开始会议纪要";
             _meeting.Tag = recording ? "end_meeting" : "start_meeting";
@@ -200,7 +247,7 @@ namespace DshCaptions
         }
 
         private static MeetingPrompt _prompt;
-        private static bool _active, _notified;
+        private static bool _active, _notified, _dark;
         private static volatile bool _monitor;
         private static string _notice;
         private static DateTime _expiry;
@@ -224,7 +271,7 @@ namespace DshCaptions
             _notified = true;
             if (_active) return;
             _expiry = DateTime.UtcNow.AddSeconds(40);
-            _prompt = new MeetingPrompt(_notice);
+            _prompt = new MeetingPrompt(_notice, _dark);
             _prompt.Show();
         }
 
@@ -256,7 +303,11 @@ namespace DshCaptions
                                     _active = Object.Equals(state["active"], true);
                                     _monitor = Object.Equals(state["monitor"], true);
                                     _notice = state["notice"] as string;
-                                    tray.Sync(_active, Object.Equals(state["captions"], true), _monitor);
+                                    object mode;
+                                    var config = new OverlayConfig();
+                                    if (state.TryGetValue("theme", out mode)) config.dshThemeMode = mode as string;
+                                    _dark = config.ResolveDark();
+                                    tray.Sync(_active, Object.Equals(state["captions"], true), _monitor, _dark);
                                     if (!_monitor)
                                     {
                                         _hits = _misses = 0;
@@ -264,7 +315,7 @@ namespace DshCaptions
                                         Dismiss();
                                     }
                                     else if (_active) { if (_hits > 0) _notified = true; Dismiss(); }
-                                    else if (_prompt != null && !_prompt.IsDisposed) _prompt.UpdateNotice(_notice);
+                                    else if (_prompt != null && !_prompt.IsDisposed) _prompt.UpdateNotice(_notice, _dark);
                                     if (!ready) { ready = true; IpcOut.SendSimple("watch_ready"); }
                                 });
                             }
