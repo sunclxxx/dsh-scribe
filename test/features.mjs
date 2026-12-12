@@ -11,6 +11,7 @@ import { matchingTerms, replaceTerms, continuationPlan, stableRevision } from ".
 import { SpeedTest, rankModels } from "../lib/benchmarks.js";
 import { MeetingBook } from "../lib/meetings.js";
 import { SpeakerTimeline, SpeakerSession, MeetingWatcher } from "../lib/meeting-runtime.js";
+import { AppAudio } from "../lib/app-audio.js";
 import { NativeOverlayController } from "../lib/runtime-builder.js";
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-captions-features-"));
@@ -242,16 +243,25 @@ test("standby has no tray registration, and closing captions keeps detection ali
   assert.equal((await state()).mode, "meeting");
   assert.equal(JSON.parse(watcher.config).active, true);
   assert.equal((await toggle({ enabled: false })).status, 409);
-  assert.equal((await toggle({ target: "captions", enabled: false })).status, 409);
-  bar._handleMessage({ type: "request_meeting_to_captions" });
+  assert.equal((await toggle({ target: "captions", enabled: false })).status, 200);
+  assert.equal((await state()).mode, "meeting");
+  assert.equal((await state()).captionsVisible, false);
+  bar._handleMessage({ type: "request_show_captions" });
+  await tick();
+  assert.equal((await state()).captionsVisible, true);
+  assert.equal((await state()).mode, "meeting");
+  bar._handleMessage({ type: "request_end_meeting" });
   await tick();
   assert.equal((await state()).mode, "captions");
   assert.equal(loadSettings().enabled, true);
   bar._handleMessage({ type: "request_start_meeting" });
   await tick();
   assert.equal((await state()).mode, "meeting");
-  assert.equal((await state()).captionsVisible, false);
-  bar._handleMessage({ type: "request_meeting_to_background" });
+  assert.equal((await state()).captionsVisible, true);
+  bar._handleMessage({ type: "request_stop" });
+  await tick();
+  assert.equal((await state()).mode, "meeting");
+  bar._handleMessage({ type: "request_end_meeting" });
   await tick();
   assert.equal((await state()).mode, "background");
   assert.equal(loadSettings().enabled, false);
@@ -281,7 +291,7 @@ test("meeting style and geometry are validated, saved and independent from ordin
   assert.equal(extremes.meetingDisplayMode, "bilingual-source-first");
   assert.equal(extremes.meetingTheme, "dsh");
   const host = await startCaptionHarness(t, { translationEnabled: false, opacity: 73, fontSize: 24, overlayWidth: 700 });
-  const fields = { meetingWidth: 539, meetingHeight: 461, meetingOpacity: 62, meetingFontSize: 17,
+  const fields = { meetingFontBold: true, meetingSpeakerBold: false, fontBold: true, meetingWidth: 539, meetingHeight: 461, meetingOpacity: 62, meetingFontSize: 17,
     meetingX: -541, meetingY: 91, meetingFontFamily: "yahei", meetingTheme: "light", meetingDisplayMode: "source-only" };
   host.patch(fields);
   const live = (await host.state()).settings, disk = loadSettings();
@@ -293,6 +303,111 @@ test("meeting style and geometry are validated, saved and independent from ordin
   await host.invokeApi("POST", "/settings", { fontSize: 30, opacity: 87, overlayWidth: 590 });
   assert.equal(loadSettings().meetingOpacity, 62);
   assert.equal(loadSettings().meetingFontSize, 17);
+});
+
+test("application sources are executable names and text weights are independent", () => {
+  assert.deepEqual([DEFAULT_SETTINGS.fontBold, DEFAULT_SETTINGS.meetingFontBold, DEFAULT_SETTINGS.meetingSpeakerBold],
+    [false, false, true]);
+  const isolated = sanitizeSettings({ captionAudioSource: "Chrome.EXE", meetingAudioSource: "WeMeetApp.exe" });
+  assert.equal(isolated.captionAudioSource, "chrome");
+  assert.equal(isolated.meetingAudioSource, "wemeetapp");
+  for (const bad of ["../other.exe", "name --arg", "?", "name/", "", "." + "a".repeat(80)]) {
+    assert.equal(sanitizeSettings({ meetingAudioSource: bad }, isolated).meetingAudioSource, "wemeetapp");
+  }
+});
+
+test("dual app sources isolate pending phrases, speaker labels, translations, context, SSE and archives", async t => {
+  const sessions = new Map(), frames = [], prompts = [];
+  t.mock.method(AppAudio.prototype, "start", function (name, speakers) {
+    this.status = "ready";
+    this.speakers = !!speakers;
+    sessions.set(name, this);
+  });
+  t.mock.method(SpeakerSession.prototype, "start", () => assert.fail("system speaker input was opened"));
+  t.mock.method(NativeOverlayController.prototype, "sendRender", (...args) => frames.push(args));
+  const host = await startCaptionHarness(t, { captionAudioSource: "chrome", meetingAudioSource: "wemeetapp",
+    speakerRecognition: true, translationEnabled: true, contextLines: 3 }, answer(text => {
+    prompts.push(text);
+    return text.includes("Browser") ? "浏览器内容" : "会议内容";
+  }));
+  const record = async body => host.invokeApi("POST", "/meetings", body);
+  const { data: { id } } = await record({ action: "start" });
+  const bar = sessions.get("chrome"), notes = sessions.get("wemeetapp");
+  assert.equal(bar.speakers, false);
+  assert.equal(notes.speakers, true);
+  assert.equal((await host.invokeApi("POST", "/settings", { meetingAudioSource: "system" })).status, 409);
+  assert.equal((await host.invokeApi("POST", "/settings", { captionAudioSource: "system" })).status, 409);
+  const row = (sourceText, speakerId) => ({ sourceText, speakerId, startedAt: Date.now() - 1000, createdAt: Date.now() });
+  host.caption("Unrelated system playback.");
+  bar.live = row("Browser preview"); notes.live = row("Call preview");
+  bar.change();
+  assert.equal((await host.state()).live.sourceText, "Browser preview");
+  bar.live = notes.live = null;
+  bar.phrase(row("Browser one")); notes.phrase(row("Call one", 2));
+  notes.phrase(row("Call two", 1)); bar.phrase(row("Browser two"));
+  await wait(130);
+  const frame = frames.at(-1);
+  assert.equal(frame[3].systemAudio, false);
+  assert.equal(frame[3].captionsVisible, true);
+  assert.ok(frame[3].captionItems.every(r => r.sourceText.startsWith("Browser")));
+  assert.equal(frame[0].at(-1).speaker, "说话人 1");
+  assert.equal(frame[0].at(-1).translatedText, "会议内容");
+  assert.ok(prompts.length === 4 && prompts.every(p => !p.includes("Call") || !p.includes("Browser")));
+  const before = await host.state();
+  assert.deepEqual(before.history.map(r => r.sourceText), ["Browser one", "Browser two"]);
+  await host.invokeApi("POST", "/toggle", { target: "captions", enabled: false });
+  assert.equal((await host.state()).meeting.active.id, id);
+  notes.phrase(row("Call after close"));
+  await record({ action: "stop", id });
+  const detail = (await host.invokeApi("GET", "/meetings?id=" + id)).data.detail;
+  assert.deepEqual(detail.entries.map(r => r.sourceText), ["Call one", "Call two", "Call after close"]);
+  assert.equal(detail.entries[0].speakerId, 2);
+  saveSettings(DEFAULT_SETTINGS);
+});
+
+test("an isolated meeting never accepts system captions, even when the bar uses system audio", async t => {
+  let app;
+  t.mock.method(AppAudio.prototype, "start", function () { app = this; this.status = "waiting"; });
+  const host = await startCaptionHarness(t, { translationEnabled: false, meetingAudioSource: "wemeetapp" });
+  const { data: { id } } = await host.invokeApi("POST", "/meetings", { action: "start" });
+  host.caption("Video playback.");
+  host.caption("");
+  app.phrase({ sourceText: "Meeting only", startedAt: 100, createdAt: 200 });
+  await host.invokeApi("POST", "/meetings", { action: "stop", id });
+  assert.deepEqual((await host.state()).history.map(e => e.sourceText), ["Video playback."]);
+  assert.deepEqual((await host.invokeApi("GET", "/meetings?id=" + id)).data.detail.entries.map(e => e.sourceText), ["Meeting only"]);
+  saveSettings(DEFAULT_SETTINGS);
+});
+
+test("application captions cannot leak into a system meeting and remain visible when it ends", async t => {
+  let bar;
+  t.mock.method(AppAudio.prototype, "start", function () { bar = this; this.status = "ready"; });
+  const host = await startCaptionHarness(t, { captionAudioSource: "msedge", translationEnabled: false, speakerRecognition: false });
+  const { data: { id } } = await host.invokeApi("POST", "/meetings", { action: "start" });
+  bar.phrase({ sourceText: "Browser video", createdAt: 120, startedAt: 100 });
+  host.caption("Meeting speech");
+  assert.equal((await host.state()).live, null);
+  await host.invokeApi("POST", "/meetings", { action: "stop", id });
+  const state = await host.state();
+  assert.equal(state.status.captionsVisible, true);
+  assert.deepEqual(state.history.map(e => e.sourceText), ["Browser video"]);
+  assert.deepEqual((await host.invokeApi("GET", "/meetings?id=" + id)).data.detail.entries.map(e => e.sourceText), ["Meeting speech"]);
+  saveSettings(DEFAULT_SETTINGS);
+});
+
+test("missing per-app recognition never falls back to recording system audio", async t => {
+  const host = await startCaptionHarness(t, { meetingAudioSource: "wemeetapp", translationEnabled: false });
+  const archiveBefore = (await host.invokeApi("GET", "/meetings")).data.items;
+  const result = await host.invokeApi("POST", "/meetings", { action: "start" });
+  assert.equal(result.status, 409);
+  const initial = await host.state();
+  assert.equal(initial.meeting.active, null);
+  assert.equal(initial.status.captionsVisible, true);
+  host.caption("Only captions");
+  host.caption("");
+  assert.equal((await host.state()).history[0].sourceText, "Only captions");
+  assert.deepEqual((await host.invokeApi("GET", "/meetings")).data.items, archiveBefore);
+  saveSettings(DEFAULT_SETTINGS);
 });
 
 test("speaker attribution requires overlapping evidence and ignores ambiguous hand-offs and stale audio", () => {

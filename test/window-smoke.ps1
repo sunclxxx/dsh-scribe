@@ -38,6 +38,18 @@ foreach ($case in @(
 )) {
     Assert-WindowCondition ($detect.Invoke($null,$case[0..2]) -eq $case[3]) 'Incorrect meeting window classification'
 }
+$layout = $watch.GetMethod('HasRoomLayout',[Reflection.BindingFlags]'Static,NonPublic')
+$stage = 'AudioDiffableGridWidget'
+$member = 'AudioItemWidget'
+$chat = 'chat::InMeetingBulletDesktopContentExtensionQTView'
+$room = 'join_meeting::InMeetingWaitingRoomExtensionQTView'
+$homeView = 'schedule_meeting::HomeMeetingListWidget'
+function Test-RoomLayout([string[]]$classes) { $layout.Invoke($null,(, $classes)) }
+Assert-WindowCondition (Test-RoomLayout @($stage,$member,$chat,$room)) 'Qt 6 meeting missed'
+Assert-WindowCondition (Test-RoomLayout @($stage,$member,$chat)) 'Audio meeting missed'
+Assert-WindowCondition (!(Test-RoomLayout @('FloatTabContentWidget','VideoItemWidget'))) 'Floating preview treated as meeting'
+Assert-WindowCondition (!(Test-RoomLayout @($homeView,$chat,$room))) 'Home treated as meeting'
+Assert-WindowCondition (!(Test-RoomLayout @($room))) 'Waiting room treated as meeting'
 $observe = $watch.GetMethod('Observe',[Reflection.BindingFlags]'Static,NonPublic')
 $prompt = $watch.GetField('_prompt',[Reflection.BindingFlags]'Static,NonPublic')
 $watch.GetField('_notice',[Reflection.BindingFlags]'Static,NonPublic').SetValue($null,'Offline test')
@@ -66,7 +78,8 @@ try {
     $item.sourceText = 'Short phrase'
     $item.translatedText = '短句'
     $items.Add($item)
-    $form.UpdateContent($items, '', $true, 'Test', '1', 0)
+    $item.speaker = 'Speaker 1'
+    $form.UpdateContent($items, '', $true, 'Test', '1', 0, $false, $null, '')
     [Windows.Forms.Application]::DoEvents()
     $panel = Get-OverlayField '_meeting'
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
@@ -80,15 +93,22 @@ try {
         $expanded.Right -eq $bounds.Right -and $expanded.Top -eq $bounds.Top) 'Corner resize lost opposite anchor'
     $tiny = $resize.Invoke($panel, @($bounds,[Windows.Forms.AnchorStyles]'Right,Top',-3000,3000,$area))
     Assert-WindowCondition ($tiny.Width -ge 320 -and $tiny.Height -ge 220 -and $tiny.Bottom -eq $bounds.Bottom) 'Resize minimum'
-    Invoke-PanelClick $panel 'StyleButton'
+    Assert-WindowCondition ($null -eq $asm.GetType('DshCaptions.MeetingAppearance')) 'Meeting editor is still present'
+    Assert-WindowCondition ($panel.GetType().GetField('_speakerFont',$private).GetValue($panel).Bold) 'Speaker label not bold'
+    Invoke-PanelClick $panel 'CaptionButton'
+    $form.UpdateContent($items, '', $true, 'Test', '1', 0, $true, $items, '')
     [Windows.Forms.Application]::DoEvents()
-    $editor = $panel.GetType().GetField('_editor',$private).GetValue($panel)
-    Assert-WindowCondition ($null -ne $editor -and $editor.Visible -and $editor.Controls['meetingOpacity'].Maximum -eq 100) 'Editor failed to open'
+    Assert-WindowCondition ($form.Visible -and $panel.Visible) 'Caption shortcut stopped the meeting'
+    Invoke-PanelClick $panel 'CaptionButton'
+    $form.UpdateContent($items, '', $true, 'Test', '1', 0, $false, $null, '')
     $style = $config.Clone()
     $style.meetingWidth = 454
     $style.meetingHeight = 340
     $style.meetingOpacity = 71
     $style.meetingFontSize = 18
+    $style.meetingFontBold = $true
+    $style.meetingSpeakerBold = $false
+    $style.fontBold = $true
     $style.meetingFontFamily = 'yahei'
     $style.meetingDisplayMode = 'bilingual-trans-first'
     $style.meetingTheme = 'light'
@@ -118,28 +138,38 @@ try {
         Assert-WindowCondition ($frame.GetPixel($point.X,$point.Y).ToArgb() -eq $ink) 'Background opacity changed text opacity'
     }
     $form.UpdateConfig($style)
-    Assert-WindowCondition ($editor.Controls['meetingFontSize'].Value -eq 18 -and $editor.Controls['meetingFontFamily'].SelectedItem.Value -eq 'yahei') 'Editor not synchronized'
-    $slider = $editor.Controls['meetingFontSize']
-    $key = [Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Right)
-    $slider.GetType().GetMethod('OnKeyDown',$private).Invoke($slider,@($key))
-    Assert-WindowCondition ($slider.Value -eq 19) 'Keyboard slider adjustment failed'
-    $editor.Close()
+    Assert-WindowCondition ($panel.GetType().BaseType.GetField('Body',$private).GetValue($panel).Bold) 'Body not bold'
+    Assert-WindowCondition (!$panel.GetType().GetField('_speakerFont',$private).GetValue($panel).Bold) 'Speaker weight ignored'
+    $form.UpdateContent($items, '', $true, 'Test', '1', 0, $true, $items, '')
+    Assert-WindowCondition ((Get-OverlayField '_fontPrimary').Bold -and (Get-OverlayField '_fontSecondary').Bold) 'Caption weights ignored'
+    $form.UpdateContent($items, '', $true, 'Test', '1', 0, $false, $null, '')
     $form.UpdateConfig($config)
     Assert-WindowCondition ($panel.Bounds -eq $bounds) 'Panel did not return to preset'
-    Invoke-PanelClick $panel 'AlternateButton'
+    Invoke-PanelClick $panel 'EndButton'
     $panel.Left -= 19
     $bounds = $panel.Bounds
     foreach ($i in 1..120) {
         $item.sourceText = 'Test ' * $i
-        $form.UpdateContent($items,'',$true,'Test','2',0)
+        $form.UpdateContent($items,'',$true,'Test','2',0,$false,$null,'')
         if ($i % 20 -eq 0) { [Windows.Forms.Application]::DoEvents() }
         Assert-WindowCondition ($panel.Bounds -eq $bounds -and !$form.Visible) 'Panel jumped during streaming'
     }
 
     $item.sourceText = 'Short phrase'
-    $form.UpdateContent($items,'',$false,'','',0)
+    $form.UpdateContent($items,'',$false,'','',0,$true,$null,'')
     [Windows.Forms.Application]::DoEvents()
     Assert-WindowCondition ($form.Visible -and $panel.IsDisposed) 'Caption restoration failed'
+    $catalog=[Activator]::CreateInstance($asm.GetType('DshCaptions.CatalogState'),$true)
+    $catalog.activeModelName='Model'
+    foreach($choice in 'low','medium','high','max'){
+        $opt=[Activator]::CreateInstance($asm.GetType('DshCaptions.EffortOption'),$true)
+        $opt.id=$choice
+        $opt.name=$choice
+        $catalog.activeEfforts.Add($opt)
+    }
+    $config.translationEnabled=$true
+    $form.UpdateConfig($config)
+    $form.UpdateCatalog($catalog)
     $initial = $form.Bounds
     Assert-WindowCondition ($initial.Left -eq 120 -and $initial.Top -eq 140) "Incorrect custom bounds $initial"
     $surface = Get-OverlayField '_surface'
@@ -165,6 +195,12 @@ try {
                     Assert-WindowCondition ($pages[$page].ClientRectangle.Contains($control.Bounds)) "Clipped quick setting $($control.Name)"
                 }
             }
+            $effortTrack = $quick.GetType().GetField('_effort',$private).GetValue($quick)
+            $effortTitle = $quick.GetType().GetField('_effortName',$private).GetValue($quick)
+            Assert-WindowCondition ($effortTrack.Maximum -eq 5 -and $effortTrack.Enabled) 'Native effort steps missing'
+            $key = [Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::End)
+            $effortTrack.GetType().GetMethod('OnKeyDown',$private).Invoke($effortTrack,@($key))
+            Assert-WindowCondition ($effortTrack.Value -eq 5 -and $effortTitle.Text -eq 'Max') 'Native effort label mismatch'
             $quick.Close()
             $hover.SetValue($form,$true)
             $render.Invoke($form,@($true))
@@ -189,7 +225,7 @@ try {
     $item.sourceText = 'Burst'
     foreach ($i in 1..120) {
         $item.sourceText = "Burst $i"
-        $form.UpdateContent($items,'',$false,'','',0)
+        $form.UpdateContent($items,'',$false,'','',0,$true,$null,'')
     }
     Assert-WindowCondition ((Get-OverlayField '_frameTimer').Enabled) 'No scheduled refresh'
     Assert-WindowCondition ($form.Bounds -eq $large) 'Burst was rendered inline'
@@ -198,11 +234,11 @@ try {
     $config.clickThrough = $true
     $form.UpdateConfig($config)
     Assert-WindowCondition ((Get-OverlayField '_unlockPill').Visible) 'Missing unlock control'
-    $form.UpdateContent($items, '', $true, 'Another meeting', '', 0)
-    Assert-WindowCondition ($null -eq (Get-OverlayField '_unlockPill')) 'Unlock control remained over the meeting'
-    Invoke-PanelClick (Get-OverlayField '_meeting') 'AlternateButton'
-    $form.UpdateContent($items, '', $false, '', '', 0)
-    Assert-WindowCondition ((Get-OverlayField '_unlockPill').Visible) 'Unlock control did not return'
+    $form.UpdateContent($items, '', $true, 'Another meeting', '', 0, $true, $items, '')
+    Assert-WindowCondition ($form.Visible -and (Get-OverlayField '_meeting').Visible -and (Get-OverlayField '_unlockPill').Visible) 'Concurrent windows not visible'
+    Invoke-PanelClick (Get-OverlayField '_meeting') 'EndButton'
+    $form.UpdateContent($items, '', $false, '', '', 0, $true, $null, '')
+    Assert-WindowCondition ((Get-OverlayField '_unlockPill').Visible) 'Unlock control did not remain'
     Write-Output "Inset $gap. Meeting $bounds. Normal $initial. Expanded $large."
 } finally {
     $form.Dispose()

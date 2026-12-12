@@ -521,6 +521,7 @@ namespace DshCaptions
         public bool clickThrough = false;
         public string overlayTheme = "dsh";
         public string fontFamily = "auto";
+        public bool fontBold, meetingFontBold, meetingSpeakerBold = true;
         public string dshThemeMode = "system";
         public int fontSize = 21;
         public double secondaryFontScale = 0.74;
@@ -555,6 +556,9 @@ namespace DshCaptions
             if (d.TryGetValue("displayMode", out v) && v is string) displayMode = (string)v;
             if (d.TryGetValue("clickThrough", out v) && v is bool) clickThrough = (bool)v;
             if (d.TryGetValue("overlayTheme", out v) && v is string) overlayTheme = (string)v;
+            if (d.TryGetValue("fontBold", out v) && v is bool) fontBold = (bool)v;
+            if (d.TryGetValue("meetingFontBold", out v) && v is bool) meetingFontBold = (bool)v;
+            if (d.TryGetValue("meetingSpeakerBold", out v) && v is bool) meetingSpeakerBold = (bool)v;
             if (d.TryGetValue("fontFamily", out v) && v is string) fontFamily = (string)v;
             if (d.TryGetValue("dshThemeMode", out v) && v is string) dshThemeMode = (string)v;
             int iv;
@@ -1830,6 +1834,7 @@ namespace DshCaptions
     internal sealed class DshSlider : Control
     {
         private int _min = 0;
+        public bool Effort;
         private int _max = 100;
         private int _val = 50;
         private int _step = 1;
@@ -1919,7 +1924,7 @@ namespace DshCaptions
 
         private void UpdateFromX(int x)
         {
-            float pad = (float)Math.Round(7f * DpiScale);
+            float pad = (float)Math.Round((Effort ? 15f : 7f) * DpiScale);
             float usable = Math.Max(10f, Width - pad * 2f);
             float ratio = (x - pad) / usable;
             if (ratio < 0f) ratio = 0f;
@@ -1967,6 +1972,36 @@ namespace DshCaptions
             Graphics g = e.Graphics;
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
+            if (Effort)
+            {
+                float d = DpiScale, center = Height * .5f, inset = (float)Math.Round(15 * d);
+                float span = Math.Max(1, Width - 2 * inset);
+                float x = inset + span * _val / Math.Max(1, _max);
+                var rail = new RectangleF(d, center - 12*d, Width - 2*d, 24*d);
+                using (var path = UiDraw.CreatePill(rail))
+                using (var back = new SolidBrush(ScribeTheme.Gray(Dark ? 67 : 233)))
+                using (var blue = new SolidBrush(Color.FromArgb(0,137,255)))
+                {
+                    g.FillPath(back, path);
+                    var saved = g.Save();
+                    g.SetClip(path);
+                    if (Enabled) g.FillRectangle(blue, 0, 0, x, Height);
+                    for (int i = 0; i <= _max; i++)
+                    {
+                        float tick = inset + span * i / Math.Max(1, _max);
+                        using (var dot = new SolidBrush(Color.FromArgb(i < _val || Dark ? 92 : 55, i < _val || Dark ? Color.White : Color.Black)))
+                            g.FillEllipse(dot, tick-2*d, center-2*d, 4*d, 4*d);
+                    }
+                    g.Restore(saved);
+                }
+                float radius = (_dragging ? 13 : 14) * d;
+                using (var shade = new SolidBrush(Color.FromArgb(_hovered ? 48 : 25, Color.Black)))
+                    g.FillEllipse(shade, x-radius-d, center-radius, 2*(radius+d), 2*(radius+d));
+                g.FillEllipse(Brushes.White, x-radius, center-radius, radius*2, radius*2);
+                if (Focused && ShowFocusCues)
+                    using (var pen = new Pen(FocusColor, 2*d)) g.DrawEllipse(pen, x-radius, center-radius, radius*2, radius*2);
+                return;
+            }
             float pad = (float)Math.Round(7f * DpiScale);
             float trackH = Math.Max(2.5f, (float)Math.Round(3f * DpiScale));
             float cy = Height * 0.5f;
@@ -2118,6 +2153,7 @@ namespace DshCaptions
         public Color MutedColor = ScribeTheme.Gray(152);
         public float DpiScale = 1.0f;
 
+        public string CenteredName;
         public DshDarkComboBox()
         {
             DropDownStyle = ComboBoxStyle.DropDownList;
@@ -2164,6 +2200,23 @@ namespace DshCaptions
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
 
+            if (CenteredName != null)
+            {
+                if (_hovered && Enabled) g.Clear(HoverColor);
+                using (var brush = new SolidBrush(Enabled && _hovered ? TextColor : MutedColor))
+                using (var align = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center,
+                    Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap })
+                {
+                    float space = Math.Min(Width - 20 * DpiScale, g.MeasureString(CenteredName, Font).Width);
+                    float left = (Width - space - 10 * DpiScale) / 2;
+                    g.DrawString(CenteredName, Font, brush, new RectangleF(left, 0, space, Height), align);
+                    float x = left + space + 2 * DpiScale, y = Height * .5f;
+                    using (var pen = new Pen(MutedColor, DpiScale))
+                        g.DrawLines(pen, new [] { new PointF(x,y-3*DpiScale), new PointF(x+3*DpiScale,y), new PointF(x,y+3*DpiScale) });
+                }
+                if (Focused && ShowFocusCues) ControlPaint.DrawFocusRectangle(g, ClientRectangle, FocusColor, OuterBgColor);
+                return;
+            }
             var pillRect = new RectangleF(0.5f, 0.5f, Width - 1.5f, Height - 1.5f);
             float rad = (float)Math.Round(6f * DpiScale);
             Color fillCol = (_hovered && Enabled && !DroppedDown) ? HoverColor : SurfaceColor;
@@ -2304,7 +2357,10 @@ namespace DshCaptions
         private DshSwitch _chkHideSys;
         private DshSwitch _chkClickThrough;
         private DshDarkComboBox _cmbModel;
-        private DshDarkComboBox _cmbEffort;
+        private readonly List<ComboItem> _efforts = new List<ComboItem>();
+        private DshSlider _effort;
+        private Label _effortName;
+        private DshSwitch _chkBold;
         private DshDarkComboBox _cmbTarget;
         private DshDarkComboBox _cmbSource;
         private DshDarkComboBox _cmbDisplay;
@@ -2778,14 +2834,21 @@ namespace DshCaptions
             cardModel.DividerYs.Add(cy);
             cy += S(9);
 
-            cardModel.Controls.Add(MakeLabel("翻译模型", cp, cy, ci - S(30), false));
+            _effortName = MakeLabel("", cp + S(26), cy, ci - S(52), true);
+            _effortName.TextAlign = ContentAlignment.MiddleCenter;
+            _effortName.Font = _fontSection;
+            _effortName.AutoEllipsis = true;
+            cardModel.Controls.Add(_effortName);
             _btnRefresh = MakeButton("", cardW - cp - S(24), cy - S(2), S(24), S(21), true, "refresh");
             _btnRefresh.TextColor = _mutedColor;
             _btnRefresh.Click += delegate { if (_onRefreshModels != null) _onRefreshModels(); };
             cardModel.Controls.Add(_btnRefresh);
             cy += S(21);
 
-            _cmbModel = MakeCombo(cp, cy, ci);
+            int effortWidth = Math.Min(ci, S(232)), effortLeft = cp + (ci - effortWidth) / 2;
+            _cmbModel = MakeCombo(effortLeft, cy, effortWidth);
+            _cmbModel.AccessibleName = "翻译模型";
+            _cmbModel.DropDownWidth = ci;
             _cmbModel.SelectedIndexChanged += delegate
             {
                 if (_suppressEvents) return;
@@ -2816,24 +2879,26 @@ namespace DshCaptions
                         _cfg.model = mod;
                     }
                 }
-                PopulateEffortCombo();
+                PopulateEfforts();
                 EmitPatch(patch);
             };
             cardModel.Controls.Add(_cmbModel);
-            cy += S(35);
-
-            cardModel.Controls.Add(MakeLabel("思考强度", cp, cy + S(4), S(74), true));
-            _cmbEffort = MakeCombo(cp + S(78), cy, ci - S(78));
-            _cmbEffort.SelectedIndexChanged += delegate
+            cy += S(29);
+            _effort = MakeSlider(effortLeft, cy, effortWidth, 0, 1, 1);
+            _effort.Height = S(32);
+            _effort.Effort = true;
+            _effort.AccessibleName = "思考强度";
+            _effort.ValueChanged += delegate { ShowEffort(); };
+            _effort.ValueCommitted += delegate
             {
-                if (_suppressEvents) return;
-                var it = _cmbEffort.SelectedItem as ComboItem;
-                if (it == null || it.Value == "__none__") return;
-                _cfg.reasoningEffort = it.Value;
-                EmitOne("reasoningEffort", it.Value);
+                if (_suppressEvents || !_effort.Enabled || _effort.Value >= _efforts.Count) return;
+                string value = _efforts[_effort.Value].Value;
+                if (_cfg.reasoningEffort == value) return;
+                _cfg.reasoningEffort = value;
+                EmitOne("reasoningEffort", value);
             };
-            cardModel.Controls.Add(_cmbEffort);
-            cy += S(35);
+            cardModel.Controls.Add(_effort);
+            cy += S(41);
 
             cardModel.Controls.Add(MakeLabel("目标语言", cp, cy, half, false));
             cardModel.Controls.Add(MakeLabel("源语言提示", cp + half + S(8), cy, half, false));
@@ -2937,7 +3002,11 @@ namespace DshCaptions
                 if (it != null) EmitOne("fontFamily", it.Value);
             };
             cardStyle.Controls.Add(_cmbFont);
-            cy += S(37);
+            cy += S(31);
+            _chkBold = MakeSwitch("字幕加粗", cp, cy, ci);
+            _chkBold.CheckedChanged += delegate { if (!_suppressEvents) EmitOne("fontBold", _chkBold.Checked); };
+            cardStyle.Controls.Add(_chkBold);
+            cy += S(30);
             cardStyle.DividerYs.Add(cy);
             cy += S(9);
 
@@ -3049,50 +3118,53 @@ namespace DshCaptions
             if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
         }
 
-        private void PopulateEffortCombo()
+        private void ShowEffort()
         {
-            bool prev = _suppressEvents;
-            _suppressEvents = true;
-            _cmbEffort.Items.Clear();
-
-            string defEff;
-            List<EffortOption> efforts = _catalog.FindEffortsFor(_cfg.modelMode, _cfg.provider, _cfg.model, out defEff);
-
-            if (efforts == null || efforts.Count == 0)
-            {
-                _cmbEffort.Items.Add(new ComboItem("__none__", "该模型不支持思考调节"));
-                _cmbEffort.SelectedIndex = 0;
-                _cmbEffort.Enabled = false;
-            }
-            else
-            {
-                _cmbEffort.Enabled = _cfg.translationEnabled;
-                string autoSuffix = !string.IsNullOrEmpty(_catalog.activeEffectiveEffort) && _cfg.reasoningEffort == "auto"
-                    ? " · " + _catalog.activeEffectiveEffort
-                    : "";
-                _cmbEffort.Items.Add(new ComboItem("auto", "自动 (最低延迟" + autoSuffix + ")"));
-                _cmbEffort.Items.Add(new ComboItem("default", string.IsNullOrEmpty(defEff) ? "跟随模型默认" : "模型默认 (" + defEff + ")"));
-                for (int i = 0; i < efforts.Count; i++)
-                {
-                    string lbl = FormatEffortLabel(efforts[i].id, efforts[i].name);
-                    _cmbEffort.Items.Add(new ComboItem(efforts[i].id, lbl));
-                }
-                SelectByValue(_cmbEffort, string.IsNullOrEmpty(_cfg.reasoningEffort) ? "auto" : _cfg.reasoningEffort);
-            }
-            _cmbEffort.Invalidate();
-            _suppressEvents = prev;
+            _effortName.ForeColor = !_effort.Enabled ? _mutedColor :
+                _dark ? Color.FromArgb(130, 193, 255) : Color.FromArgb(7, 95, 183);
+            _effortName.Text = _effort.Value < _efforts.Count ? _efforts[_effort.Value].Label : "强度不可调";
+            _effort.AccessibleDescription = _effortName.Text;
         }
 
-        private static string FormatEffortLabel(string id, string name)
+        private void PopulateEfforts()
         {
-            string l = (id ?? "").ToLowerInvariant();
-            if (l == "off" || l == "none") return "关闭 (" + id + ") · 最快";
-            if (l == "minimal") return "极低 (" + id + ")";
-            if (l == "low") return "低 (" + id + ")";
-            if (l == "medium") return "中 (" + id + ")";
-            if (l == "high") return "高 (" + id + ")";
-            if (l == "xhigh" || l == "max") return "最高 (" + id + ")";
-            return string.IsNullOrEmpty(name) || name == id ? id : (name + " (" + id + ")");
+            if (_effort.IsDragging) return;
+            string defaultId;
+            var options = _catalog.FindEffortsFor(_cfg.modelMode, _cfg.provider, _cfg.model, out defaultId);
+            _cmbModel.CenteredName = _cfg.modelMode == "manual" ? _cfg.model : _catalog.activeModelName;
+            if (String.IsNullOrEmpty(_cmbModel.CenteredName)) _cmbModel.CenteredName = "跟随 DSH 默认模型";
+            foreach (var m in _catalog.models)
+                if (_cfg.modelMode == "manual" && m.provider == _cfg.provider && m.id == _cfg.model)
+                    _cmbModel.CenteredName = String.IsNullOrWhiteSpace(m.name) ? m.id : m.name;
+            _cmbModel.Invalidate();
+            _efforts.Clear();
+            if (options != null && options.Count > 0)
+            {
+                _efforts.Add(new ComboItem("auto", "自动"));
+                _efforts.Add(new ComboItem("default", "模型默认"));
+                foreach (var item in options)
+                {
+                    string id = item.id.ToLowerInvariant();
+                    if (id == "auto" || id == "default") continue;
+                    string label;
+                    switch (id) {
+                        case "off": case "none": label = "Off"; break;
+                        case "minimal": label = "Minimal"; break;
+                        case "low": label = "Low"; break;
+                        case "medium": label = "Medium"; break;
+                        case "high": label = "High"; break;
+                        case "xhigh": label = "Extra High"; break;
+                        case "max": label = "Max"; break;
+                        default: label = String.IsNullOrEmpty(item.name) ? item.id : item.name; break;
+                    }
+                    _efforts.Add(new ComboItem(item.id, label));
+                }
+            }
+            _effort.Visible = _efforts.Count > 0;
+            _effort.Enabled = _cfg.translationEnabled && _efforts.Count > 0;
+            _effort.Maximum = Math.Max(1, _efforts.Count - 1);
+            _effort.Value = Math.Max(0, _efforts.FindIndex(x => x.Value.Equals(_cfg.reasoningEffort, StringComparison.OrdinalIgnoreCase)));
+            ShowEffort();
         }
 
         public void SyncFromState(OverlayConfig cfg, CatalogState catalog)
@@ -3112,6 +3184,7 @@ namespace DshCaptions
                 Invalidate(true);
             }
 
+            _chkBold.Checked = _cfg.fontBold;
             _chkTranslate.Checked = _cfg.translationEnabled;
             _chkDraft.Checked = _cfg.translateLiveDraft;
             _chkDraft.Enabled = _cfg.translationEnabled;
@@ -3137,7 +3210,7 @@ namespace DshCaptions
                 _lastModelListSig = mSig;
                 _cmbModel.Items.Clear();
                 string autoLabel = modelVal == "__auto__" && !string.IsNullOrEmpty(_catalog.activeModelName)
-                    ? "✦ 自动 (" + _catalog.activeModelName + ")"
+                    ? "自动 (" + _catalog.activeModelName + ")"
                     : "自动（跟随 DSH）";
                 _cmbModel.Items.Add(new ComboItem("__auto__", autoLabel));
                 bool foundSelection = modelVal == "__auto__";
@@ -3157,7 +3230,7 @@ namespace DshCaptions
             _cmbModel.Invalidate();
 
             // Populate efforts
-            if (!_comboOpen) PopulateEffortCombo();
+            if (!_comboOpen) PopulateEfforts();
 
             // Populate languages only when list changed and dropdown is closed
             var lSigSb = new StringBuilder();
@@ -3697,14 +3770,16 @@ namespace DshCaptions
         private void EnsureFonts(float primaryPx, float secondaryPx, float badgePx)
         {
             string pref = _cfg.fontFamily ?? "auto";
-            bool familyChanged = pref != _cachedFontPref;
+            string key = pref + (_cfg.fontBold ? ":bold" : ":regular");
+            bool familyChanged = key != _cachedFontPref;
             if (!familyChanged && _fontPrimary != null && _fontSecondary != null && _fontBadge != null &&
                 Math.Abs(_cachedPrimaryPx - primaryPx) <= 0.2f && Math.Abs(_cachedSecondaryPx - secondaryPx) <= 0.2f &&
                 Math.Abs(_cachedBadgePx - badgePx) <= 0.2f) return;
             string priFam, secFam;
             FontStyle priStyle;
             FontResolver.Resolve(pref, out priFam, out priStyle, out secFam);
-            _cachedFontPref = pref;
+            _cachedFontPref = key;
+            priStyle = _cfg.fontBold ? FontStyle.Bold : FontStyle.Regular;
 
             if (familyChanged || _fontPrimary == null || Math.Abs(_cachedPrimaryPx - primaryPx) > 0.2f)
             {
@@ -3715,7 +3790,7 @@ namespace DshCaptions
             if (familyChanged || _fontSecondary == null || Math.Abs(_cachedSecondaryPx - secondaryPx) > 0.2f)
             {
                 if (_fontSecondary != null) _fontSecondary.Dispose();
-                _fontSecondary = new Font(secFam, secondaryPx, FontStyle.Regular, GraphicsUnit.Pixel);
+                _fontSecondary = new Font(secFam, secondaryPx, priStyle, GraphicsUnit.Pixel);
                 _cachedSecondaryPx = secondaryPx;
             }
             if (familyChanged || _fontBadge == null || Math.Abs(_cachedBadgePx - badgePx) > 0.2f)
@@ -4020,25 +4095,23 @@ namespace DshCaptions
             if (!_stayHidden && !_frameTimer.Enabled && !IsDisposed) _frameTimer.Start();
         }
 
-        public void UpdateContent(List<RenderItem> items, string statusHint, bool recording, string title, string badge, long startedAt)
+        public void UpdateContent(List<RenderItem> items, string statusHint, bool recording, string title, string badge,
+            long startedAt, bool captionsVisible, List<RenderItem> captions, string captionHint)
         {
             if (recording)
             {
-                if (_meeting == null)
-                {
-                    bool returnToBar = Visible;
-                    SetPresentation(true);
-                    _meeting = new MeetingWindow(_cfg, returnToBar);
-                }
-                _meeting.Display(items, statusHint, title, badge, startedAt);
+                if (_meeting == null) _meeting = new MeetingWindow(_cfg);
+                _meeting.Display(items, statusHint, title, badge, startedAt, captionsVisible);
                 if (!_meeting.Visible) _meeting.Show();
-                return;
             }
-            bool restore = _meeting != null;
-            if (restore) { _meeting.Dispose(); _meeting = null; }
-            _items = items ?? new List<RenderItem>();
-            if (statusHint != null) _statusHint = statusHint;
-            if (restore) SetPresentation(false);
+            else if (_meeting != null)
+            {
+                _meeting.Dispose();
+                _meeting = null;
+            }
+            _items = (recording ? captions : items) ?? new List<RenderItem>();
+            _statusHint = (recording ? captionHint : statusHint) ?? "";
+            if (_stayHidden == captionsVisible) SetPresentation(!captionsVisible);
             else ScheduleFrame();
         }
 
@@ -4149,7 +4222,8 @@ namespace DshCaptions
             else if (id == "meeting")
             {
                 if (_popup != null && !_popup.IsDisposed) _popup.Close();
-                IpcOut.SendSimple("request_start_meeting");
+                if (_meeting != null) _meeting.BringToFront();
+                else IpcOut.SendSimple("request_start_meeting");
             }
             else if (id == "settings")
             {
@@ -4444,7 +4518,7 @@ namespace DshCaptions
                 {
                     var skin = ScribeTheme.For(_cfg.ResolveDark());
                     bool hover = _hoverBtnId == id;
-                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, "会议纪要", hover ? skin.Accent : skin.Tint, hover ? skin.OnAccent : skin.Ink);
+                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, _meeting != null ? "记录中" : "会议纪要", hover ? skin.Accent : skin.Tint, hover ? skin.OnAccent : skin.Ink);
                 }
                 else if (id == "font-dec" || id == "font-inc")
                 {
@@ -4560,7 +4634,7 @@ namespace DshCaptions
             var sigSb = new StringBuilder(360);
             sigSb.Append(cardW).Append('|').Append(_cfg.fontSize).Append('|').Append(_cfg.secondaryFontScale.ToString("F2"))
                  .Append('|').Append(_cfg.opacity).Append('|').Append(_cfg.displayMode).Append('|').Append(_cfg.overlayTheme)
-                 .Append('|').Append(_cfg.fontFamily).Append('|').Append(_cfg.translationEnabled ? 'T' : 'F')
+                 .Append('|').Append(_cfg.fontFamily).Append(_cfg.fontBold).Append(_meeting != null).Append('|').Append(_cfg.translationEnabled ? 'T' : 'F')
                  .Append('|').Append(_cfg.clickThrough ? 'L' : 'U')
                  .Append('|').Append(_lockedCardHover ? 'H' : '0')
                  .Append('|').Append(_lockedCornerHover ? 'C' : 'N')
@@ -4778,7 +4852,7 @@ namespace DshCaptions
                 {
                     string[] ids = { "meeting", "font-dec", "font-inc", "mode", "translate", "center", "settings", "lock", "close" };
                     string[] tips = {
-                        "开始会议记录 · 隐藏字幕栏",
+                        _meeting != null ? "查看会议纪要" : "打开会议纪要 · 保留字幕栏",
                         _cfg.fontSize <= 13 ? "已达最小字号 (13px)" : ("缩小字号 (" + _cfg.fontSize + "px)"),
                         _cfg.fontSize >= 42 ? "已达最大字号 (42px)" : ("增大字号 (" + _cfg.fontSize + "px)"),
                         "切换排版 · " + GetDisplayModeShortName(),
@@ -5026,9 +5100,36 @@ namespace DshCaptions
 
     internal static class Program
     {
+        private static List<RenderItem> Rows(Dictionary<string, object> msg, string key)
+        {
+            var list = new List<RenderItem>();
+            object rows;
+            if (!msg.TryGetValue(key, out rows) || !(rows is IEnumerable)) return list;
+            foreach (var item in (IEnumerable)rows)
+            {
+                var data = item as Dictionary<string, object>;
+                if (data == null) continue;
+                var row = new RenderItem();
+                object v;
+                if (data.TryGetValue("speaker", out v)) row.speaker = v as string;
+                if (data.TryGetValue("sourceText", out v)) row.sourceText = v as string;
+                if (data.TryGetValue("translatedText", out v)) row.translatedText = v as string;
+                if (data.TryGetValue("error", out v)) row.error = v as string;
+                if (data.TryGetValue("pending", out v)) row.pending = Object.Equals(v, true);
+                if (data.TryGetValue("isLive", out v)) row.isLive = Object.Equals(v, true);
+                list.Add(row);
+            }
+            return list;
+        }
+
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length == 2 && args[0] == "--capture-app")
+            {
+                ProcessAudio.Run(args[1]);
+                return;
+            }
             Win32.EnableDpiAwareness();
 
             IpcOut.Init();
@@ -5064,8 +5165,6 @@ namespace DshCaptions
                 delegate
                 {
                     IpcOut.SendSimple("request_stop");
-                    bridge.StopAndCleanup();
-                    Application.Exit();
                 },
                 delegate
                 {
@@ -5132,6 +5231,7 @@ namespace DshCaptions
             var stdinThread = new Thread(delegate()
             {
                 bool inMeeting = meetingOnly;
+                bool capturing = false;
                 bool awaitingMeeting = meetingOnly;
                 bool hideSystem = true;
                 var ser = new JavaScriptSerializer();
@@ -5184,44 +5284,38 @@ namespace DshCaptions
                             }
                             else if (type == "render")
                             {
-                                var list = new List<RenderItem>();
-                                object linesObj;
-                                if (msg.TryGetValue("items", out linesObj) && linesObj is IEnumerable)
-                                {
-                                    foreach (object itemObj in (IEnumerable)linesObj)
-                                    {
-                                        var idict = itemObj as Dictionary<string, object>;
-                                        if (idict == null) continue;
-                                        var ri = new RenderItem();
-                                        object v;
-                                        if (idict.TryGetValue("speaker", out v) && v is string) ri.speaker = (string)v;
-                                        if (idict.TryGetValue("sourceText", out v) && v is string) ri.sourceText = (string)v;
-                                        if (idict.TryGetValue("translatedText", out v) && v is string) ri.translatedText = (string)v;
-                                        if (idict.TryGetValue("error", out v) && v is string) ri.error = (string)v;
-                                        if (idict.TryGetValue("pending", out v) && v is bool) ri.pending = (bool)v;
-                                        if (idict.TryGetValue("isLive", out v) && v is bool) ri.isLive = (bool)v;
-                                        list.Add(ri);
-                                    }
-                                }
+                                var list = Rows(msg, "items");
+                                var captions = Rows(msg, "captionItems");
                                 object statusObj;
                                 string hint = msg.TryGetValue("statusHint", out statusObj) && statusObj is string ? (string)statusObj : null;
                                 object recordingObj;
                                 bool recording = msg.TryGetValue("recording", out recordingObj) && recordingObj is bool && (bool)recordingObj;
                                 if (awaitingMeeting && !recording) continue;
                                 awaitingMeeting = false;
-                                if (inMeeting != recording)
-                                {
-                                    inMeeting = recording;
-                                    bridge.SetHideSystemWindow(inMeeting || hideSystem);
-                                }
                                 object field;
+                                bool show = msg.TryGetValue("captionsVisible", out field) ? Object.Equals(field, true) : !recording;
+                                bool capture = !noBridge && (!msg.TryGetValue("systemAudio", out field) || Object.Equals(field, true));
+                                string captionHint = msg.TryGetValue("captionHint", out field) ? field as string : hint;
+                                inMeeting = recording;
+                                if (capture != capturing)
+                                {
+                                    if (capture)
+                                    {
+                                        bridge = new LiveCaptionsBridge();
+                                        bridge.SetHideSystemWindow(inMeeting || hideSystem);
+                                        bridge.Start();
+                                    }
+                                    else bridge.StopAndCleanup();
+                                    capturing = capture;
+                                }
+                                if (capturing) bridge.SetHideSystemWindow(inMeeting || hideSystem);
                                 string title = msg.TryGetValue("title", out field) ? field as string : null;
                                 string badge = msg.TryGetValue("badge", out field) ? field as string : null;
                                 long startedAt;
                                 long.TryParse(msg.TryGetValue("startedAt", out field) ? Convert.ToString(field) : "", out startedAt);
                                 if (form.IsHandleCreated && !form.IsDisposed)
                                 {
-                                    form.BeginInvoke((MethodInvoker)delegate { form.UpdateContent(list, hint, recording, title, badge, startedAt); });
+                                    form.BeginInvoke((MethodInvoker)delegate { form.UpdateContent(list, hint, recording, title, badge, startedAt, show, captions, captionHint); });
                                 }
                             }
                             else if (type == "action")
@@ -5286,10 +5380,6 @@ namespace DshCaptions
             {
                 if (!meetingOnly && !waitForConfig) form.SetPresentation(false);
                 formReady.Set();
-                if (!noBridge)
-                {
-                    bridge.Start();
-                }
                 var ready = new Dictionary<string, object>();
                 ready["type"] = "ready";
                 ready["pid"] = Process.GetCurrentProcess().Id;

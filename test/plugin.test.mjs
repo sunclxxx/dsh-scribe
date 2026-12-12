@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
-import { pathToFileURL } from "node:url";
+import { pathToFileURL, fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import vm from "node:vm";
 
@@ -1915,15 +1915,19 @@ try {
     skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe"
   }, async () => {
     const { exePath } = await ensureOverlayExecutable();
-    const script = fs.readFileSync(new URL("./window-smoke.ps1", import.meta.url), "utf8");
+    const script = fileURLToPath(new URL("./window-smoke.ps1", import.meta.url));
     const { stdout } = await promisify(execFile)("powershell.exe", [
-      "-STA", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")
-    ], { windowsHide: true, timeout: 15000, env: { ...process.env, DSH_CAPTIONS_TEST_EXE: exePath } });
+      "-STA", "-NoProfile", "-NonInteractive", "-Command",
+      "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DSH_CAPTIONS_TEST_SCRIPT)))"
+    ], { windowsHide: true, timeout: 15000, env: { ...process.env, DSH_CAPTIONS_TEST_EXE: exePath, DSH_CAPTIONS_TEST_SCRIPT: script } });
     assert.match(stdout, /Inset \d+\. Meeting/);
     assert.match(stdout, /request_start_meeting/);
-    assert.match(stdout, /request_meeting_to_background/);
-    assert.match(stdout, /request_meeting_to_captions/);
-    assert.match(stdout, /"meetingFontSize":19/);
+    assert.match(stdout, /meeting_present/);
+    assert.match(stdout, /meeting_left/);
+    assert.match(stdout, /"reasoningEffort":"max"/);
+    assert.match(stdout, /request_show_captions/);
+    assert.match(stdout, /request_stop/);
+    assert.match(stdout, /request_end_meeting/);
   });
 
   it("runs the prompt monitor and hidden meeting host independently, closing both on pipe EOF", {
@@ -2713,6 +2717,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
           providerName: "DeepSeek 官方账号",
           model: "deepseek-chat",
           modelName: "DeepSeek V3 Chat",
+          reasoning: { efforts: [{ id: "off" }, { id: "high" }], defaultEffort: "off" },
           effectiveReasoningEffort: "off"
         },
         lastLatencyMs: 0,
@@ -2812,6 +2817,15 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       // 3) Unified slider bounds + secondaryFontScale slider
       const sliders = ui.findAll((n) => n.type === "input" && n.props?.type === "range");
       const sliderByLabel = Object.fromEntries(sliders.map((s) => [s.props["aria-label"], s]));
+      const effort = sliderByLabel["思考强度"];
+      assert.equal(effort.props.max, 3);
+      assert.equal(effort.props["aria-valuetext"], "自动");
+      assert.equal(ui.findAll(n => n.props?.className === "dcap-model-effort").length, 1);
+      assert.equal(ui.findAll(n => n.type === "select" && n.props["aria-label"] === "思考强度").length, 0);
+      effort.props.onChange({ target: { value: "3" } });
+      await new Promise(resolve => setTimeout(resolve, 130));
+      await ui.flush();
+      assert.ok(apiCalls.some(call => call.body?.reasoningEffort === "high"));
       assert.equal(sliderByLabel["主字幕字号"].props.min, 13);
       assert.equal(sliderByLabel["主字幕字号"].props.max, 42);
       assert.equal(sliderByLabel["副字幕字号比例"].props.min, 55);
@@ -2887,6 +2901,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       const statusSub = ui.findAll((n) => n.props?.className === "dcap-status-sub")[0];
       assert.match(ui.getText(statusSub), /腾讯 WorkBuddy · Claude Sonnet 4 · low/);
 
+      assert.equal(ui.findAll(n => n.type === "input" && n.props?.["aria-label"] === "思考强度").length, 0);
       // 6) Optimistic rollback on POST /settings failure
       const clickThroughSwitch = ui.findAll(
         (n) => n.props?.role === "switch" && n.props?.["aria-label"] === "锁定悬浮窗（开启鼠标穿透）"
@@ -2923,6 +2938,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       );
 
       for (const [, hex] of ui.injectedStyles[0].textContent.matchAll(/#([a-f\d]{3,8})\b/gi)) {
+        if (["075fb7", "82c1ff", "0089ff"].includes(hex)) continue; // Reasoning slider only
         const step = hex.length < 6 ? 1 : 2;
         const red = hex.slice(0, step);
         assert.equal(hex.slice(0, 3 * step), red.repeat(3), "Settings must use neutral shades");

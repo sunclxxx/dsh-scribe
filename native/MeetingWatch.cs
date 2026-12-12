@@ -92,12 +92,45 @@ namespace DshCaptions
                 new PropertyCondition(AutomationElement.IsOffscreenProperty, false), new OrCondition(names.ToArray()))) != null;
         }
 
+        // Qt 6 can expose an entire in-call view with unnamed buttons. Match
+        // independent room features, never the Qt shell or an arbitrary title.
+        internal static bool HasRoomLayout(IEnumerable<string> classes)
+        {
+            bool stage = false, participants = false, chat = false, room = false;
+            foreach (var cls in classes)
+            {
+                switch (cls)
+                {
+                    case "schedule_meeting::HomeMeetingListWidget":
+                    case "schedule_meeting::HomeMeetingListExtensionQTView": return false;
+                    case "AudioLayoutWidget": case "AudioDiffableGridWidget":
+                    case "VideoLayoutWidget": case "VideoDiffableGridWidget": stage = true; break;
+                    case "AudioItemWidget": case "VideoItemWidget":
+                    case "QtView::PureAudioSpeakingMembersTipsExtensionWidget": participants = true; break;
+                    case "chat::InMeetingBulletDesktopContentExtensionQTView": chat = true; break;
+                    case "join_meeting::InMeetingWaitingRoomExtensionQTView": room = true; break;
+                }
+            }
+            return (stage && participants && (chat || room)) || (chat && room);
+        }
+
+        private static IEnumerable<string> RoomClasses(AutomationElement root)
+        {
+            var cache = new CacheRequest();
+            cache.Add(AutomationElement.ClassNameProperty);
+            cache.AutomationElementMode = AutomationElementMode.None;
+            AutomationElementCollection children;
+            using (cache.Activate()) children = root.FindAll(TreeScope.Descendants, Condition.TrueCondition);
+            foreach (AutomationElement child in children) yield return child.Cached.ClassName;
+        }
+
         private static bool HasControls(IntPtr hwnd)
         {
             try
             {
                 var root = AutomationElement.FromHandle(hwnd);
-                return HasVisibleControl(root, "离开会议", "结束会议", "退出会议", "Leave Meeting", "End Meeting") ||
+                return HasRoomLayout(RoomClasses(root)) ||
+                    HasVisibleControl(root, "离开会议", "结束会议", "退出会议", "Leave Meeting", "End Meeting") ||
                     (HasVisibleControl(root, "离开", "结束", "Leave", "End") &&
                      HasVisibleControl(root, "解除静音", "静音", "开启视频", "关闭视频", "共享屏幕", "Mute", "Unmute", "Share Screen"));
             }
@@ -126,13 +159,15 @@ namespace DshCaptions
                 GetClassName(hwnd, cls, cls.Capacity);
                 string text = title.ToString();
                 if (Excluded(text)) continue;
-                if (LooksLikeMeeting(text, cls.ToString(), false) || (text.Length > 0 && HasControls(hwnd))) return hwnd;
+                string windowClass = cls.ToString();
+                if (LooksLikeMeeting(text, windowClass, false)) return hwnd;
+                if ((text.Length > 0 || windowClass.StartsWith("Qt", StringComparison.Ordinal)) && HasControls(hwnd)) return hwnd;
             }
             return IntPtr.Zero;
         }
 
         private static MeetingPrompt _prompt;
-        private static bool _active, _notified, _dark;
+        private static bool _active, _notified, _dark, _inRoom;
         private static volatile bool _monitor;
         private static string _notice;
         private static int _hits, _misses;
@@ -142,16 +177,40 @@ namespace DshCaptions
             _prompt = null;
         }
 
+        private static IntPtr _room;
+        private static void ObserveWindow(IntPtr hwnd)
+        {
+            // A rapid rejoin can replace the meeting window before the usual
+            // four missed polls. Require two hits on the new window as well.
+            if (hwnd != IntPtr.Zero && _room != hwnd)
+            {
+                _room = hwnd;
+                _hits = 0;
+                _notified = false;
+                Dismiss();
+            }
+            Observe(hwnd != IntPtr.Zero);
+        }
+
+        private static void ReportRoom(bool present)
+        {
+            if (present == _inRoom) return;
+            _inRoom = present;
+            IpcOut.SendSimple(present ? "meeting_present" : "meeting_left");
+        }
+
         private static void Observe(bool inCall)
         {
             if (!inCall)
             {
                 _hits = 0;
-                if (++_misses >= 4) { _notified = false; Dismiss(); }
+                if (++_misses >= 4) { _notified = false; ReportRoom(false); Dismiss(); }
                 return;
             }
             _misses = 0;
-            if (++_hits < 2 || _notified || _notice == null) return;
+            if (++_hits < 2) return;
+            ReportRoom(true);
+            if (_notified || _notice == null) return;
             _notified = true;
             if (_active) return;
             _prompt = new MeetingPrompt(_notice, _dark);
@@ -189,6 +248,7 @@ namespace DshCaptions
                                     if (!_monitor)
                                     {
                                         _hits = _misses = 0;
+                                        ReportRoom(false);
                                         _notified = false;
                                         Dismiss();
                                     }
@@ -213,13 +273,13 @@ namespace DshCaptions
                             if (_monitor)
                             {
                                 known = Detect(known);
-                                bool found = known != IntPtr.Zero;
-                                dispatcher.BeginInvoke((MethodInvoker)delegate { if (_monitor) Observe(found); });
+                                IntPtr found = known;
+                                dispatcher.BeginInvoke((MethodInvoker)delegate { if (_monitor) ObserveWindow(found); });
                             }
                             else known = IntPtr.Zero;
                         }
                         catch { }
-                        Thread.Sleep(3000);
+                        Thread.Sleep(1800);
                     }
                 });
                 scanner.SetApartmentState(ApartmentState.MTA);
