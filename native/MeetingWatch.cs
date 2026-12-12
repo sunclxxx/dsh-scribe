@@ -25,6 +25,11 @@ namespace DshCaptions
             _dark = dark;
             _yes = new Rectangle(Width - Px(104), Px(114), Px(90), Px(30));
             _no = new Rectangle(Width - Px(194), Px(114), Px(82), Px(30));
+            // Only a visible prompt needs an expiry timer.
+            var expiry = new System.Windows.Forms.Timer { Interval = 40000 };
+            expiry.Tick += delegate { Close(); };
+            Shown += delegate { if (!IsDisposed) expiry.Start(); };
+            Disposed += delegate { expiry.Dispose(); };
         }
 
         public void UpdateNotice(string notice, bool dark)
@@ -52,125 +57,6 @@ namespace DshCaptions
             LabelText(g, _notice, Small, t.Secondary, new Rectangle(Px(15), Px(63), Width - Px(30), Px(48)), true);
             ScribeTheme.Button(g, _yes, ScaleFactor, Small, "开始记录", Hot(_yes) ? t.AccentHover : t.Accent, t.OnAccent);
             ScribeTheme.Button(g, _no, ScaleFactor, Small, "暂不开启", Hot(_no) ? t.Hover : t.Tint, t.Secondary);
-        }
-    }
-
-    internal sealed class ScribeMenuRenderer : ToolStripProfessionalRenderer
-    {
-        private readonly ScribeTheme _theme;
-        public ScribeMenuRenderer(ScribeTheme theme) { _theme = theme; RoundedEdges = false; }
-        protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e) { e.Graphics.Clear(_theme.Surface); }
-        protected override void OnRenderImageMargin(ToolStripRenderEventArgs e) { }
-        protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
-        {
-            using (var p = new Pen(_theme.Border)) e.Graphics.DrawRectangle(p, 0, 0, e.ToolStrip.Width - 1, e.ToolStrip.Height - 1);
-        }
-        protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-        {
-            if (!e.Item.Enabled || !e.Item.Selected) return;
-            float scale = e.Item.Height / 30f;
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var shape = UiDraw.CreateRounded(new RectangleF(4, 1, e.Item.Width - 8, e.Item.Height - 2), 6 * scale))
-            using (var fill = new SolidBrush(_theme.Tint))
-                e.Graphics.FillPath(fill, shape);
-        }
-        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
-        {
-            e.TextColor = e.Item.Enabled ? _theme.Ink : _theme.Muted;
-            base.OnRenderItemText(e);
-        }
-        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
-        {
-            using (var p = new Pen(_theme.Divider)) e.Graphics.DrawLine(p, 10, e.Item.Height / 2, e.Item.Width - 10, e.Item.Height / 2);
-        }
-        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
-        {
-            var b = e.ImageRectangle;
-            e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-            using (var p = new Pen(_theme.AccentText, 2))
-                e.Graphics.DrawLines(p, new[] { new PointF(b.Left + b.Width * .2f, b.Top + b.Height * .5f),
-                    new PointF(b.Left + b.Width * .43f, b.Top + b.Height * .75f), new PointF(b.Left + b.Width * .9f, b.Top + b.Height * .25f) });
-        }
-    }
-
-    // This process exists independently of the overlay and never opens the audio bridge.
-    internal sealed class StandbyTray : IDisposable
-    {
-        [DllImport("user32.dll")] private static extern bool DestroyIcon(IntPtr icon);
-        private readonly ContextMenuStrip _menu = new ContextMenuStrip();
-        private readonly NotifyIcon _tray;
-        private readonly Icon _icon;
-        private readonly ToolStripMenuItem _bar, _meeting, _monitor, _quit;
-
-        private static Icon TrayIcon()
-        {
-            using (var bitmap = new Bitmap(32, 32))
-            {
-                using (var g = Graphics.FromImage(bitmap))
-                    UiDraw.DrawBrandIcon(g, 0, 0, 32, false, 1f);
-                IntPtr handle = bitmap.GetHicon();
-                try { return (Icon)Icon.FromHandle(handle).Clone(); }
-                finally { DestroyIcon(handle); }
-            }
-        }
-
-        private ToolStripMenuItem Item()
-        {
-            var item = new ToolStripMenuItem { Padding = new Padding(2, 5, 9, 5) };
-            item.Click += delegate {
-                IpcOut.Send(new Dictionary<string, object> { { "type", "tray_action" }, { "action", item.Tag } });
-            };
-            _menu.Items.Add(item);
-            return item;
-        }
-
-        public StandbyTray()
-        {
-            _icon = TrayIcon();
-            _menu.ShowImageMargin = false;
-            _menu.ShowCheckMargin = true;
-            _menu.Padding = new Padding(1, 4, 1, 4);
-            _meeting = Item();
-            _bar = Item();
-            _menu.Items.Add(new ToolStripSeparator());
-            _monitor = Item();
-            _quit = Item();
-            _tray = new NotifyIcon { Icon = _icon, ContextMenuStrip = _menu };
-            _tray.MouseClick += delegate(object sender, MouseEventArgs e) {
-                if (e.Button == MouseButtons.Left) _menu.Show(Cursor.Position);
-            };
-        }
-
-        private bool? _dark;
-        public void Sync(bool recording, bool captions, bool monitor, bool dark)
-        {
-            if (_dark != dark)
-            {
-                _dark = dark;
-                _menu.Renderer = new ScribeMenuRenderer(ScribeTheme.For(dark));
-            }
-            _tray.Text = "听译助手 · " + (recording ? "会议记录中" : captions ? "字幕已开启" :
-                (monitor ? "后台待命，腾讯会议提醒已开" : "后台待命，入会提醒已关"));
-            _meeting.Text = recording ? "结束会议记录" : "开始会议纪要";
-            _meeting.Tag = recording ? "end_meeting" : "start_meeting";
-            _bar.Text = captions ? "关闭字幕栏" : "显示字幕栏";
-            _bar.Tag = captions ? "hide" : "show";
-            _bar.Enabled = !recording;
-            _monitor.Text = "腾讯会议入会提醒";
-            _monitor.Checked = monitor;
-            _monitor.Tag = monitor ? "monitor_off" : "monitor_on";
-            _quit.Text = "关闭字幕并退出待命";
-            _quit.Tag = "quit";
-            _quit.Enabled = !recording;
-            _tray.Visible = true;
-        }
-
-        public void Dispose()
-        {
-            _tray.Visible = false;
-            _tray.Dispose();
-            _menu.Dispose();
-            _icon.Dispose();
         }
     }
 
@@ -249,7 +135,6 @@ namespace DshCaptions
         private static bool _active, _notified, _dark;
         private static volatile bool _monitor;
         private static string _notice;
-        private static DateTime _expiry;
         private static int _hits, _misses;
         private static void Dismiss()
         {
@@ -269,7 +154,6 @@ namespace DshCaptions
             if (++_hits < 2 || _notified || _notice == null) return;
             _notified = true;
             if (_active) return;
-            _expiry = DateTime.UtcNow.AddSeconds(40);
             _prompt = new MeetingPrompt(_notice, _dark);
             _prompt.Show();
         }
@@ -277,13 +161,9 @@ namespace DshCaptions
         public static void Run()
         {
             using (var dispatcher = new Control())
-            using (var tray = new StandbyTray())
-            using (var timer = new System.Windows.Forms.Timer { Interval = 1000 })
             {
                 var handle = dispatcher.Handle;
                 bool ready = false;
-                timer.Tick += delegate { if (_prompt != null && DateTime.UtcNow > _expiry) Dismiss(); };
-                timer.Start();
                 var reader = new Thread(delegate() {
                     try
                     {
@@ -297,7 +177,7 @@ namespace DshCaptions
                                 try { state = serializer.Deserialize<Dictionary<string, object>>(line); }
                                 catch { continue; }
                                 if (state == null || !state.ContainsKey("active") || !state.ContainsKey("monitor") ||
-                                    !state.ContainsKey("captions") || !state.ContainsKey("notice")) continue;
+                                    !state.ContainsKey("notice")) continue;
                                 dispatcher.BeginInvoke((MethodInvoker)delegate {
                                     _active = Object.Equals(state["active"], true);
                                     _monitor = Object.Equals(state["monitor"], true);
@@ -306,7 +186,6 @@ namespace DshCaptions
                                     var config = new OverlayConfig();
                                     if (state.TryGetValue("theme", out mode)) config.dshThemeMode = mode as string;
                                     _dark = config.ResolveDark();
-                                    tray.Sync(_active, Object.Equals(state["captions"], true), _monitor, _dark);
                                     if (!_monitor)
                                     {
                                         _hits = _misses = 0;

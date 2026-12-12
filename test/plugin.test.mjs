@@ -1958,7 +1958,17 @@ try {
     }
   });
 
-  it("maintains a real standby tray without opening the audio bridge and restarts it after an unexpected exit", {
+  it("compiles the Windows helper without a notification icon or popup menu", {
+    skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe"
+  }, async () => {
+    const { exePath } = await ensureOverlayExecutable();
+    const assembly = fs.readFileSync(exePath);
+    for (const symbol of ["NotifyIcon", "ContextMenuStrip", "Shell_NotifyIcon"]) {
+      assert.equal(assembly.includes(Buffer.from(symbol)), false, "Unexpected tray symbol: " + symbol);
+    }
+  });
+
+  it("restarts the headless meeting detector after an unexpected exit without opening the audio bridge", {
     skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe", timeout: 18000
   }, async () => {
     const { MeetingWatcher } = await import("../lib/meeting-runtime.js");
@@ -1988,44 +1998,39 @@ try {
     assert.equal(watch.child, null);
   });
 
-  it("keeps a real tray in standby across host rebuilds and respects an explicit shutdown on next boot", {
+  it("keeps standby process-free when prompts are disabled, even across rebuilds and restarts", {
     skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe", timeout: 30000
   }, async () => {
     const previous = loadSettings();
     const previousFlag = process.env.DSH_CAPTIONS_DISABLE_WATCH;
     let host;
     const state = async () => (await host.invokeApi("GET", "/state")).data;
-    const expectReady = async () => {
-      for (let i = 0; i < 120; i++) {
-        const { meeting, status } = await state();
-        if (meeting.watchStatus === "ready") {
-          assert.equal(status.mode, "background");
-          assert.equal(status.running, true);
-          assert.equal(status.captionsVisible, false);
-          assert.equal(status.monitoring, false);
-          return;
-        }
-        await new Promise(resolve => setTimeout(resolve, 50));
-      }
-      assert.fail("Standby tray did not become ready");
+    const expectIdle = async () => {
+      const { meeting, status } = await state();
+      assert.equal(meeting.watchStatus, "off");
+      assert.equal(status.mode, "background");
+      assert.equal(status.running, true);
+      assert.equal(status.backgroundRunning, true);
+      assert.equal(status.captionsVisible, false);
+      assert.equal(status.monitoring, false);
     };
     try {
       saveSettings({ ...DEFAULT_SETTINGS, meetingPrompts: false });
       delete process.env.DSH_CAPTIONS_DISABLE_WATCH;
       host = createHostHarness();
-      await expectReady();
+      await expectIdle();
       const rebuilt = await host.invokeApi("POST", "/action", { action: "rebuild-overlay" });
       assert.equal(rebuilt.status, 200);
       assert.equal(rebuilt.data.built.rebuilt, true);
       assert.equal(rebuilt.data.status.mode, "background");
-      await expectReady();
+      await expectIdle();
       const off = await host.invokeApi("POST", "/toggle", { enabled: false });
       assert.equal(off.data.status.mode, "off");
       await host.cleanup();
       host = createHostHarness();
       assert.equal((await state()).status.mode, "off");
       await host.invokeApi("POST", "/toggle", { enabled: true });
-      await expectReady();
+      await expectIdle();
     } finally {
       await host?.cleanup();
       process.env.DSH_CAPTIONS_DISABLE_WATCH = previousFlag;
