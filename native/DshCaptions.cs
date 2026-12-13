@@ -635,7 +635,7 @@ namespace DshCaptions
     internal static class IpcOut
     {
         private static readonly object Sync = new object();
-        private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer();
+        private static readonly JavaScriptSerializer Serializer = new JavaScriptSerializer { MaxJsonLength = 3100000 };
         private static StreamWriter _writer;
 
         public static void Init()
@@ -1101,6 +1101,7 @@ namespace DshCaptions
             AutomationElement captionsEl = null;
             IntPtr boundHwnd = IntPtr.Zero;
             string lastSentCaption = null;
+            bool firstSnapshot = true;
             string lastReportedState = "";
             string lastReportedDetail = "";
             DateTime firstHwndSeenUtc = DateTime.MinValue;
@@ -1282,6 +1283,9 @@ namespace DshCaptions
                         lastTextChangeUtc = DateTime.UtcNow;
                         var msg = new Dictionary<string, object>();
                         msg["type"] = "raw_caption";
+                        // An existing Windows session may still contain speech from before play.
+                        if (firstSnapshot && _ownedProcess == null) msg["baseline"] = true;
+                        firstSnapshot = false;
                         msg["text"] = text;
                         msg["ts"] = IpcOut.CurrentEpochMs();
                         IpcOut.Send(msg);
@@ -1522,6 +1526,20 @@ namespace DshCaptions
             "....ss........ss....",
             "......ssssssss......"
         };
+
+        public static void DrawPlayback(Graphics g, RectangleF r, bool paused, bool hot)
+        {
+            float s = Math.Min(r.Width, r.Height), x = r.X + r.Width / 2, y = r.Y + r.Height / 2;
+            float d = s * (hot ? .99f : .9f);
+            using (var bg = new SolidBrush(paused ? Color.FromArgb(0, 161, 99) : Color.FromArgb(235, 103, 30)))
+                g.FillEllipse(bg, x - d / 2, y - d / 2, d, d);
+            if (paused)
+                g.FillPolygon(Brushes.White, new [] { new PointF(x - .118f*d, y - .23f*d),
+                    new PointF(x + .233f*d, y), new PointF(x - .118f*d, y + .23f*d) });
+            else
+                for (int i = -1; i <= 1; i += 2)
+                    g.FillRectangle(Brushes.White, x + i*.102f*d - .055f*d, y - .195f*d, .11f*d, .39f*d);
+        }
 
         /// <summary>
         /// Draws the adaptive monochrome pixel-art DSH whale surrounded by a 360-degree dual concentric
@@ -3496,7 +3514,9 @@ namespace DshCaptions
         private List<RenderItem> _items = new List<RenderItem>();
         private string _statusHint = "实时字幕已静默就绪 · 正在聆听音频...";
         private MeetingWindow _meeting;
-        private bool _stayHidden;
+        private bool _stayHidden, _paused, _meetingPaused, _collapsed;
+        private string _meetingId;
+        private readonly System.Windows.Forms.Timer _idle = new System.Windows.Forms.Timer { Interval = 15000 };
         private readonly System.Windows.Forms.Timer _frameTimer = new System.Windows.Forms.Timer { Interval = 16 };
         private readonly System.Windows.Forms.Timer _shrinkTimer = new System.Windows.Forms.Timer { Interval = 750 };
         private int _bodyHeight;
@@ -3549,6 +3569,12 @@ namespace DshCaptions
         {
             _onStopRequested = onStopRequested;
             _onRefreshModels = onRefreshModels;
+            _idle.Tick += delegate {
+                if ((_meeting != null && (_meeting.Editing || _meeting.Capture)) || Capture ||
+                    (_popup != null && !_popup.IsDisposed && _popup.Visible)) return;
+                _idle.Stop();
+                IpcOut.SendSimple("collapse");
+            };
             _frameTimer.Tick += delegate { _frameTimer.Stop(); RenderLayered(); };
             _shrinkTimer.Tick += delegate
             {
@@ -3686,6 +3712,7 @@ namespace DshCaptions
         {
             if (disposing)
             {
+                _idle.Dispose();
                 _frameTimer.Dispose();
                 _shrinkTimer.Dispose();
                 if (_surface != null) { _surface.Dispose(); _surface = null; }
@@ -4095,20 +4122,39 @@ namespace DshCaptions
             if (!_stayHidden && !_frameTimer.Enabled && !IsDisposed) _frameTimer.Start();
         }
 
+        public void SetListening(bool paused, bool meetingPaused, bool collapsed, string id)
+        {
+            _paused = paused;
+            _meetingPaused = meetingPaused;
+            _collapsed = collapsed;
+            _meetingId = id;
+        }
+
+        public void NoteResult(string id, string error)
+        {
+            if (_meeting != null && id == _meetingId) _meeting.NoteResult(error);
+        }
+
         public void UpdateContent(List<RenderItem> items, string statusHint, bool recording, string title, string badge,
             long startedAt, bool captionsVisible, List<RenderItem> captions, string captionHint)
         {
             if (recording)
             {
                 if (_meeting == null) _meeting = new MeetingWindow(_cfg);
+                _meeting.SetListening(_meetingId, _meetingPaused);
                 _meeting.Display(items, statusHint, title, badge, startedAt, captionsVisible);
-                if (!_meeting.Visible) _meeting.Show();
+                if (_collapsed) _meeting.Hide();
+                else if (!_meeting.Visible) _meeting.Show();
             }
             else if (_meeting != null)
             {
                 _meeting.Dispose();
                 _meeting = null;
             }
+            bool idle = !_collapsed && (!captionsVisible || _paused) && (!recording || _meetingPaused);
+            if (idle && !_idle.Enabled) _idle.Start();
+            if (!idle) _idle.Stop();
+            captionsVisible = captionsVisible && !_collapsed;
             _items = (recording ? captions : items) ?? new List<RenderItem>();
             _statusHint = (recording ? captionHint : statusHint) ?? "";
             if (_stayHidden == captionsVisible) SetPresentation(!captionsVisible);
@@ -4215,6 +4261,7 @@ namespace DshCaptions
                 p["translationEnabled"] = !_cfg.translationEnabled;
                 ApplyLocalPatch(p);
             }
+            else if (id == "listen") IpcOut.SendSimple("pause_captions");
             else if (id == "center")
             {
                 CenterHorizontally(false);
@@ -4502,6 +4549,7 @@ namespace DshCaptions
 
         private void DrawToolbarIcon(Graphics g, string id, RectangleF r, Color fg, bool active)
         {
+            if (id == "listen") { UiDraw.DrawPlayback(g, r, _paused, _hoverBtnId == id); return; }
             float cx = r.X + r.Width * 0.5f;
             float cy = r.Y + r.Height * 0.5f;
             float s = r.Width * 0.52f;
@@ -4518,7 +4566,7 @@ namespace DshCaptions
                 {
                     var skin = ScribeTheme.For(_cfg.ResolveDark());
                     bool hover = _hoverBtnId == id;
-                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, _meeting != null ? "记录中" : "会议纪要", hover ? skin.Accent : skin.Tint, hover ? skin.OnAccent : skin.Ink);
+                    ScribeTheme.Button(g, r, _dpiScale, _fontBadge, _meeting == null ? "会议纪要" : _meetingPaused ? "已暂停" : "记录中", hover ? skin.Accent : skin.Tint, hover ? skin.OnAccent : skin.Ink);
                 }
                 else if (id == "font-dec" || id == "font-inc")
                 {
@@ -4629,12 +4677,12 @@ namespace DshCaptions
             bool dark = _cfg.ResolveDark();
             bool cinema = string.Equals(_cfg.overlayTheme, "cinema", StringComparison.OrdinalIgnoreCase);
             bool popupOpen = _popup != null && !_popup.IsDisposed;
-            bool showToolbar = (!_cfg.clickThrough && (_hovered || popupOpen || _resizeEdge != 0));
+            bool showToolbar = (!_cfg.clickThrough && (_paused || _hovered || popupOpen || _resizeEdge != 0));
 
             var sigSb = new StringBuilder(360);
             sigSb.Append(cardW).Append('|').Append(_cfg.fontSize).Append('|').Append(_cfg.secondaryFontScale.ToString("F2"))
                  .Append('|').Append(_cfg.opacity).Append('|').Append(_cfg.displayMode).Append('|').Append(_cfg.overlayTheme)
-                 .Append('|').Append(_cfg.fontFamily).Append(_cfg.fontBold).Append(_meeting != null).Append('|').Append(_cfg.translationEnabled ? 'T' : 'F')
+                 .Append('|').Append(_cfg.fontFamily).Append(_cfg.fontBold).Append(_paused).Append(_meetingPaused).Append(_meeting != null).Append('|').Append(_cfg.translationEnabled ? 'T' : 'F')
                  .Append('|').Append(_cfg.clickThrough ? 'L' : 'U')
                  .Append('|').Append(_lockedCardHover ? 'H' : '0')
                  .Append('|').Append(_lockedCornerHover ? 'C' : 'N')
@@ -4850,8 +4898,9 @@ namespace DshCaptions
                 _toolbarBtns.Clear();
                 if (showToolbar)
                 {
-                    string[] ids = { "meeting", "font-dec", "font-inc", "mode", "translate", "center", "settings", "lock", "close" };
+                    string[] ids = { "listen", "meeting", "font-dec", "font-inc", "mode", "translate", "center", "settings", "lock", "close" };
                     string[] tips = {
+                        _paused ? "开始监听" : "暂停监听",
                         _meeting != null ? "查看会议纪要" : "打开会议纪要 · 保留字幕栏",
                         _cfg.fontSize <= 13 ? "已达最小字号 (13px)" : ("缩小字号 (" + _cfg.fontSize + "px)"),
                         _cfg.fontSize >= 42 ? "已达最大字号 (42px)" : ("增大字号 (" + _cfg.fontSize + "px)"),
@@ -4860,7 +4909,7 @@ namespace DshCaptions
                         "水平居中",
                         "快捷设置（模型 / 思考 / 外观）",
                         "锁定悬浮窗（鼠标穿透）",
-                        "关闭字幕栏 · 保留后台设置"
+                        "关闭字幕栏 · 保留入会提醒"
                     };
                     float rightEdge = cardX + cardW - 12f * _dpiScale;
                     float by = cardY + 8f * _dpiScale;
@@ -4949,6 +4998,7 @@ namespace DshCaptions
                                 if (_toolbarBtns[i].id == _hoverBtnId) { leftLabel = _toolbarBtns[i].tooltip; break; }
                             }
                         }
+                        else if (_paused) leftLabel = "监听已暂停";
                         else if (_cfg.translationEnabled && !string.IsNullOrEmpty(_catalog.activeModelName))
                         {
                             string eff = !string.IsNullOrEmpty(_catalog.activeEffectiveEffort) ? (" · " + _catalog.activeEffectiveEffort) : "";
@@ -5267,8 +5317,6 @@ namespace DshCaptions
                                     {
                                         form.BeginInvoke((MethodInvoker)delegate {
                                             form.UpdateConfig(cfg);
-                                            if (waitForConfig && !meetingOnly) form.SetPresentation(false);
-                                            waitForConfig = false;
                                         });
                                     }
                                 }
@@ -5296,7 +5344,11 @@ namespace DshCaptions
                                 bool show = msg.TryGetValue("captionsVisible", out field) ? Object.Equals(field, true) : !recording;
                                 bool capture = !noBridge && (!msg.TryGetValue("systemAudio", out field) || Object.Equals(field, true));
                                 string captionHint = msg.TryGetValue("captionHint", out field) ? field as string : hint;
-                                inMeeting = recording;
+                                bool paused = msg.TryGetValue("captionPaused", out field) && Object.Equals(field, true);
+                                bool notesPaused = msg.TryGetValue("meetingPaused", out field) && Object.Equals(field, true);
+                                bool collapsed = msg.TryGetValue("collapsed", out field) && Object.Equals(field, true);
+                                string meetingId = msg.TryGetValue("meetingId", out field) ? field as string : null;
+                                inMeeting = recording && !notesPaused;
                                 if (capture != capturing)
                                 {
                                     if (capture)
@@ -5315,8 +5367,16 @@ namespace DshCaptions
                                 long.TryParse(msg.TryGetValue("startedAt", out field) ? Convert.ToString(field) : "", out startedAt);
                                 if (form.IsHandleCreated && !form.IsDisposed)
                                 {
-                                    form.BeginInvoke((MethodInvoker)delegate { form.UpdateContent(list, hint, recording, title, badge, startedAt, show, captions, captionHint); });
+                                    form.BeginInvoke((MethodInvoker)delegate {
+                                        form.SetListening(paused, notesPaused, collapsed, meetingId);
+                                        form.UpdateContent(list, hint, recording, title, badge, startedAt, show, captions, captionHint);
+                                    });
                                 }
+                            }
+                            else if (type == "note_result")
+                            {
+                                string id = msg["id"] as string, error = msg["error"] as string;
+                                form.BeginInvoke((MethodInvoker)delegate { form.NoteResult(id, error); });
                             }
                             else if (type == "action")
                             {

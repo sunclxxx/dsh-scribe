@@ -58,11 +58,43 @@ Assert-WindowCondition ($null -eq $prompt.GetValue($null)) 'Prompt appeared afte
 $observe.Invoke($null,@($true))
 $popup = $prompt.GetValue($null)
 Assert-WindowCondition ($popup.Visible) 'Missing prompt'
-$popup.Close()
+function Wait-Transition {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.ElapsedMilliseconds -lt 360) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 }
+}
+Wait-Transition
+Assert-WindowCondition ($popup.Asking -and $popup.Width -gt $popup.Height * 4) 'Prompt did not expand'
+$area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$popup.Configure($true,$false,'Offline test',$false,70,$area.Right-4,$area.Bottom-2)
+Assert-WindowCondition ($area.Contains($popup.Bounds)) 'Island escaped lower right'
+$right = $popup.Right
+function Invoke-IslandButton($window, $name) {
+    $rect = $window.GetType().GetField($name, $private).GetValue($window)
+    $eventArgs = [Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left, 1,
+        [int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2), 0)
+    foreach ($method in 'OnMouseDown','OnMouseUp') {
+        $window.GetType().GetMethod($method, $private).Invoke($window, @($eventArgs))
+    }
+}
+Invoke-IslandButton $popup '_no'
+Wait-Transition
+Assert-WindowCondition ($popup.Width -eq $popup.Height -and $popup.Right -eq $right) 'Right anchor drift'
 $observe.Invoke($null,@($true))
-Assert-WindowCondition (!$prompt.GetValue($null).Visible) 'Reprompted within one meeting'
+Assert-WindowCondition (!$popup.Asking) 'Reprompted within one meeting'
 foreach ($step in 1..4) { $observe.Invoke($null,@($false)) }
-Assert-WindowCondition ($null -eq $prompt.GetValue($null)) 'Prompt did not reset on leave'
+$popup.Configure($true,$false,'Offline test',$true,70,$area.Left-1,$area.Top-2)
+$left = $popup.Left
+$observe.Invoke($null,@($true))
+$observe.Invoke($null,@($true))
+Wait-Transition
+Assert-WindowCondition ($popup.Asking -and $popup.Left -eq $left -and $area.Contains($popup.Bounds)) 'Left expansion failed'
+$orbFrame = $popup.GetType().BaseType.GetField('_surface', $private).GetValue($popup)
+Assert-WindowCondition ($orbFrame.GetPixel([int]($popup.Width*.48),6).A -in 177..180) 'Prompt alpha changed'
+Invoke-IslandButton $popup '_yes'
+foreach ($step in 1..4) { $observe.Invoke($null,@($false)) }
+Wait-Transition
+Assert-WindowCondition (!$popup.Asking -and $popup.Width -eq $popup.Height) 'Prompt did not return to orb'
+$popup.Dispose()
 
 $form = [Activator]::CreateInstance($type, [object[]]@([Action]{},[Action]{}))
 try {
@@ -82,6 +114,44 @@ try {
     $form.UpdateContent($items, '', $true, 'Test', '1', 0, $false, $null, '')
     [Windows.Forms.Application]::DoEvents()
     $panel = Get-OverlayField '_meeting'
+    $form.SetListening($true,$true,$false,'session')
+    $form.UpdateContent($items, '', $true, 'Test', 'Paused', 0, $false, $null, '')
+    [Windows.Forms.Application]::DoEvents()
+    Assert-WindowCondition ((Get-OverlayField '_idle').Enabled) 'Paused panel must fold'
+    Invoke-PanelClick $panel 'PlayButton'
+    Invoke-PanelClick $panel 'NoteButton'
+    [Windows.Forms.Application]::DoEvents()
+    $editor = $panel.GetType().GetField('_editor',$private).GetValue($panel)
+    Assert-WindowCondition ($editor.Visible -and $panel.Bounds.Contains($editor.Bounds)) 'Note input outside meeting panel'
+    $box = $editor.Controls[0]
+    # Fake clipboard payloads keep the desktop clipboard untouched.
+    $paste = $editor.GetType().GetMethod('PasteData',$private)
+    $data = [Windows.Forms.DataObject]::new()
+    $data.SetText('Test note')
+    $paste.Invoke($editor,@($data.PSObject.BaseObject))
+    Assert-WindowCondition ($box.Text -eq 'Test note') 'Plain text paste failed'
+    $picture = [Drawing.Bitmap]::new(23,19)
+    $stream = [IO.MemoryStream]::new()
+    $picture.Save($stream,[Drawing.Imaging.ImageFormat]::Png)
+    $data = [Windows.Forms.DataObject]::new()
+    $data.SetImage($picture)
+    $paste.Invoke($editor,@($data.PSObject.BaseObject))
+    Assert-WindowCondition ($editor.Controls[2].Image.Width -eq 23) 'Bitmap paste failed'
+    $editor.Attach($null)
+    $data = [Windows.Forms.DataObject]::new()
+    $data.SetData('PNG',$false,$stream)
+    $paste.Invoke($editor,@($data.PSObject.BaseObject))
+    Assert-WindowCondition ($editor.Controls[2].Image.Height -eq 19) 'PNG paste failed'
+    $picture.Dispose()
+    $editor.Submit()
+    $form.NoteResult('session','')
+    Assert-WindowCondition (!$editor.HasDraft -and !$editor.Visible) 'Note acknowledgment failed'
+    $form.SetListening($true,$true,$true,'session')
+    $form.UpdateContent($items, '', $true, 'Test', 'Paused', 0, $true, $items, '')
+    Assert-WindowCondition (!$form.Visible -and !$panel.Visible -and !(Get-OverlayField '_idle').Enabled) 'Hidden panels leaked'
+    $form.SetListening($false,$false,$false,'session')
+    $form.UpdateContent($items, '', $true, 'Test', '1', 0, $false, $null, '')
+    Assert-WindowCondition ($panel.Visible -and !(Get-OverlayField '_idle').Enabled) 'Active panel idle timer'
     $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $bounds = $panel.Bounds
     $gap = $area.Right - $bounds.Right
@@ -205,6 +275,8 @@ try {
             $hover.SetValue($form,$true)
             $render.Invoke($form,@($true))
             $buttons = Get-OverlayField '_toolbarBtns'
+            Assert-WindowCondition (($buttons | Where-Object id -eq 'listen').rect.Width -ge 20) 'Missing pause control'
+            $type.GetMethod('HandleButtonClick',$private).Invoke($form,@('listen'))
             $meetingButton = $buttons | Where-Object id -eq 'meeting'
             Assert-WindowCondition ($null -ne $meetingButton -and $meetingButton.rect.Width -gt 50) 'No meeting shortcut'
             $type.GetMethod('HandleButtonClick',$private).Invoke($form,@('meeting'))

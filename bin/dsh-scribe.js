@@ -26,7 +26,7 @@ async function main() {
   if (cmd === "build") {
     const res = await ensureOverlayExecutable({ force: true });
     if (res.pendingRestart) {
-      console.warn(`Compiled update skipped swap (DshCaptions.exe is currently running). Stop captions, meeting notes and meeting prompts first, then rebuild: ${res.exePath}`);
+      console.warn(`Compiled update skipped swap (DshCaptions.exe is currently running). Finish recordings and exit the DSH service running Scribe before rebuilding: ${res.exePath}`);
       process.exitCode = 2;
     } else {
       console.log(`Built desktop overlay executable: ${res.exePath}`);

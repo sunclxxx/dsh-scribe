@@ -159,7 +159,8 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
         rawOut += chunk || "";
       },
       end(chunk) {
-        rawOut += chunk || "";
+        if (Buffer.isBuffer(chunk)) rawOut = chunk;
+        else rawOut += chunk || "";
       }
     };
     const promise = registeredRoute.handler(req, res);
@@ -170,7 +171,7 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
     }
     req.emit("end");
     await promise;
-    return { status: statusCode, data: JSON.parse(rawOut) };
+    return { status: statusCode, data: Buffer.isBuffer(rawOut) ? rawOut : JSON.parse(rawOut) };
   }
 
   function openSseClient() {
@@ -269,6 +270,7 @@ export async function startCaptionHarness(t, settings, llm = {}) {
   assert.equal(result.status, 200);
   return {
     ...host,
+    native: (type, fields = {}) => overlay._handleMessage({ type, ...fields }),
     caption: (text, ts = Date.now()) => overlay.emit("raw_caption", { text, ts }),
     patch: (patch) => overlay.emit("patch_settings", patch),
     state: async () => (await host.invokeApi("GET", "/state")).data

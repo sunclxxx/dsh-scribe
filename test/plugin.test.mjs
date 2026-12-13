@@ -1972,6 +1972,11 @@ try {
     ], { windowsHide: true, timeout: 15000, env: { ...process.env, DSH_CAPTIONS_TEST_EXE: exePath, DSH_CAPTIONS_TEST_SCRIPT: script } });
     assert.match(stdout, /Inset \d+\. Meeting/);
     assert.match(stdout, /request_start_meeting/);
+    assert.match(stdout, /pause_captions/);
+    assert.equal(stdout.match(/"type":"meeting_accept"/g)?.length, 1);
+    assert.match(stdout, /pause_meeting/);
+    assert.match(stdout, /"image":"iVBOR/);
+    assert.match(stdout, /"text":"Test note"/);
     assert.match(stdout, /meeting_present/);
     assert.match(stdout, /meeting_left/);
     assert.match(stdout, /"reasoningEffort":"max"/);
@@ -2052,7 +2057,7 @@ try {
     assert.equal(watch.child, null);
   });
 
-  it("keeps standby process-free when prompts are disabled, even across rebuilds and restarts", {
+  it("keeps only the silent floating button when prompts are disabled across rebuilds and restarts", {
     skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe", timeout: 30000
   }, async () => {
     const previous = loadSettings();
@@ -2060,8 +2065,12 @@ try {
     let host;
     const state = async () => (await host.invokeApi("GET", "/state")).data;
     const expectIdle = async () => {
+      for (let i = 0; i < 100 && (await state()).meeting.watchStatus === "starting"; i++)
+        await new Promise(resolve => setTimeout(resolve, 50));
       const { meeting, status } = await state();
-      assert.equal(meeting.watchStatus, "off");
+      assert.equal(meeting.watchStatus, "ready");
+      assert.equal(status.orbVisible, true);
+      assert.equal(status.captionPaused, true);
       assert.equal(status.mode, "background");
       assert.equal(status.running, true);
       assert.equal(status.backgroundRunning, true);
@@ -2082,8 +2091,7 @@ try {
       assert.equal(off.data.status.mode, "off");
       await host.cleanup();
       host = createHostHarness();
-      assert.equal((await state()).status.mode, "off");
-      await host.invokeApi("POST", "/toggle", { enabled: true });
+      assert.equal((await state()).status.mode, "background");
       await expectIdle();
     } finally {
       await host?.cleanup();

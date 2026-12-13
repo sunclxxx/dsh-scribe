@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -15,48 +16,207 @@ namespace DshCaptions
 {
     internal sealed class MeetingPrompt : MeetingPanel
     {
-        private readonly Rectangle _yes, _no;
-        private string _notice;
-        private bool _dark;
-        public MeetingPrompt(string notice, bool dark) : base(342, 158)
+        private readonly System.Windows.Forms.Timer _motion = new System.Windows.Forms.Timer { Interval = 16 };
+        private readonly System.Windows.Forms.Timer _expiry = new System.Windows.Forms.Timer();
+        private readonly Stopwatch _time = new Stopwatch();
+        private Point _anchor, _grab, _origin;
+        private bool _dark, _orb, _resume, _drag, _moved, _left;
+        private string _notice = "", _error = "";
+        private double _fraction, _from, _to;
+        private int _opacity = 88;
+        private Rectangle _yes, _no;
+        private int Diameter { get { return Px(48); } }
+        public bool Asking { get; private set; }
+
+        public MeetingPrompt() : base(48, 48)
         {
-            Text = "听译助手 · 入会提醒";
-            _notice = notice;
-            _dark = dark;
-            _yes = new Rectangle(Width - Px(104), Px(114), Px(90), Px(30));
-            _no = new Rectangle(Width - Px(194), Px(114), Px(82), Px(30));
-            // Only a visible prompt needs an expiry timer.
-            var expiry = new System.Windows.Forms.Timer { Interval = 40000 };
-            expiry.Tick += delegate { Close(); };
-            Shown += delegate { if (!IsDisposed) expiry.Start(); };
-            Disposed += delegate { expiry.Dispose(); };
+            Text = "听译助手 · 悬浮球";
+            _anchor = Location;
+            _motion.Tick += delegate {
+                double t = Math.Min(1, _time.Elapsed.TotalMilliseconds / 230.0);
+                _fraction = _from + (_to - _from) * (1 - Math.Pow(1 - t, 3));
+                if (t >= 1) { _motion.Stop(); _fraction = _to; }
+                Reflow();
+            };
+            _expiry.Tick += delegate { Dismiss(); };
         }
 
-        public void UpdateNotice(string notice, bool dark)
+        public void Configure(bool orb, bool resume, string notice, bool dark, int opacity, int x, int y)
         {
+            _orb = orb;
+            _resume = resume;
             _notice = notice;
             _dark = dark;
-            QueueFrame();
+            _opacity = Math.Max(20, Math.Min(100, opacity));
+            if (!_drag)
+            {
+                var area = Screen.PrimaryScreen.WorkingArea;
+                _anchor = x == -1 && y == -1 ? new Point(area.Right - Px(80), area.Top + (area.Height - Diameter) / 2)
+                    : new Point(x, y);
+            }
+            Reflow();
         }
 
-        protected override bool ActionAt(Point p) { return _yes.Contains(p) || _no.Contains(p); }
-
-        protected override void ClickAt(Point p)
+        public static Rectangle Fit(Point anchor, Rectangle area, int size, int width, bool left)
         {
-            if (_yes.Contains(p)) IpcOut.SendSimple("meeting_accept");
-            if (_yes.Contains(p) || _no.Contains(p)) Close();
+            width = Math.Min(width, area.Width);
+            return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - width, anchor.X - (left ? width - size : 0))),
+                Math.Max(area.Top, Math.Min(area.Bottom - size, anchor.Y)), width, size);
+        }
+
+        private void Reflow()
+        {
+            var area = Screen.FromPoint(_anchor).WorkingArea;
+            _anchor = Fit(_anchor, area, Diameter, Diameter, false).Location;
+            _left = _anchor.X + Diameter / 2 > area.Left + area.Width / 2;
+            int w = Diameter + (int)Math.Round(Px(252) * _fraction);
+            _frame = Fit(_anchor, area, Diameter, w, _left);
+            if (!_orb && _fraction <= 0 && _to == 0) { Hide(); return; }
+            if (!Visible) { Bounds = _frame; Show(); }
+            else { RenderFrame(); if (Bounds != _frame) UpdateBounds(); }
+        }
+
+        private Rectangle _frame;
+        protected override Rectangle FrameBounds { get { return _frame; } }
+
+        protected override void WndProc(ref Message m)
+        {
+            base.WndProc(ref m);
+            // Re-anchor an idle button after a display is removed or the work area changes.
+            if ((m.Msg == 0x007E || m.Msg == 0x001A) && IsHandleCreated && Visible && !IsDisposed)
+                BeginInvoke((MethodInvoker)delegate { if (!IsDisposed && !Disposing) Reflow(); });
+        }
+
+        public void Expand(string error = "")
+        {
+            _error = error ?? "";
+            Asking = _error.Length == 0;
+            _expiry.Stop();
+            _expiry.Interval = Asking ? 40000 : 5200;
+            _expiry.Start();
+            Animate(1);
+        }
+        public void Dismiss()
+        {
+            _expiry.Stop();
+            Asking = false;
+            if (_to != 0) Animate(0);
+        }
+        private void Animate(double target)
+        {
+            _from = _fraction;
+            _to = target;
+            _time.Restart();
+            _motion.Start();
+            Reflow();
+        }
+
+        protected override bool ActionAt(Point p) { return ClientRectangle.Contains(p); }
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left || _motion.Enabled) return;
+            _origin = _anchor;
+            _grab = MousePosition;
+            _drag = Capture = true;
+            _moved = false;
+        }
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            if (!_drag || !Capture) { base.OnMouseMove(e); return; }
+            int dx = MousePosition.X - _grab.X, dy = MousePosition.Y - _grab.Y;
+            if (Math.Abs(dx) + Math.Abs(dy) > Px(4)) _moved = true;
+            if (!_moved || _fraction > 0) return;
+            var area = Screen.FromPoint(MousePosition).WorkingArea;
+            _anchor = Fit(new Point(_origin.X + dx, _origin.Y + dy), area, Diameter, Diameter, false).Location;
+            _frame.Location = Location = _anchor;
+        }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (!Capture) _drag = false;
+            base.OnMouseCaptureChanged(e);
+        }
+        protected override void OnMouseUp(MouseEventArgs e)
+        {
+            if (!_drag || e.Button != MouseButtons.Left) return;
+            _drag = Capture = false;
+            if (_moved)
+            {
+                if (_anchor != _origin) IpcOut.Send(new Dictionary<string, object> {
+                    { "type", "orb_moved" }, { "x", _anchor.X }, { "y", _anchor.Y } });
+                return;
+            }
+            if (_motion.Enabled || !ClientRectangle.Contains(e.Location)) return;
+            if (_fraction == 0) IpcOut.SendSimple("orb_open");
+            else if (!Asking || _yes.Contains(e.Location) || _no.Contains(e.Location))
+            {
+                if (Asking && _yes.Contains(e.Location)) IpcOut.SendSimple("meeting_accept");
+                Dismiss();
+            }
+        }
+        private void Choice(Graphics g, Rectangle r, bool yes)
+        {
+            Color c = yes ? (_dark ? Color.FromArgb(70, 222, 148) : Color.FromArgb(0, 142, 82))
+                : (_dark ? Color.FromArgb(255, 110, 114) : Color.FromArgb(220, 49, 62));
+            float mid = r.Width / 2f, x = r.Left + mid, y = r.Top + mid;
+            using (var ink = new SolidBrush(Color.FromArgb(Hot(r) ? 54 : 14, c)))
+                g.FillEllipse(ink, r);
+            using (var p = new Pen(c, 1.6f * ScaleFactor))
+            {
+                p.StartCap = p.EndCap = LineCap.Round;
+                p.LineJoin = LineJoin.Round;
+                g.DrawEllipse(p, r);
+                float s = mid * .37f;
+                p.Width = 2.2f * ScaleFactor;
+                if (yes) g.DrawLines(p, new [] { new PointF(x - s, y), new PointF(x - .25f*s, y + .7f*s), new PointF(x + s, y - .65f*s) });
+                else {
+                    g.DrawLine(p, x-s*.8f, y-s*.8f, x+s*.8f, y+s*.8f);
+                    g.DrawLine(p, x-s*.8f, y+s*.8f, x+s*.8f, y-s*.8f);
+                }
+            }
         }
 
         protected override void DrawSurface(Graphics g)
         {
-            var t = ScribeTheme.For(_dark);
-            t.Panel(g, new RectangleF(1, 1, Width - 2, Height - 2), ScaleFactor, 100, false);
-            UiDraw.DrawBrandIcon(g, Px(14), Px(12), Px(20), _dark, 1);
-            LabelText(g, "听译助手  ·  腾讯会议", Small, t.Muted, new Rectangle(Px(41), Px(10), Width - Px(54), Px(23)));
-            LabelText(g, "开始记录这场会议？", Heading, t.Ink, new Rectangle(Px(15), Px(37), Width - Px(30), Px(24)));
-            LabelText(g, _notice, Small, t.Secondary, new Rectangle(Px(15), Px(63), Width - Px(30), Px(48)), true);
-            ScribeTheme.Button(g, _yes, ScaleFactor, Small, "开始记录", Hot(_yes) ? t.AccentHover : t.Accent, t.OnAccent);
-            ScribeTheme.Button(g, _no, ScaleFactor, Small, "暂不开启", Hot(_no) ? t.Hover : t.Tint, t.Secondary);
+            int w = _frame.Width, h = Diameter, a = (int)Math.Round(255 * _opacity / 100.0);
+            var theme = ScribeTheme.For(_dark);
+            using (var shape = UiDraw.CreatePill(new RectangleF(1, 1, w - 2, h - 2)))
+            using (var bg = new SolidBrush(Color.FromArgb(a, theme.Surface)))
+            using (var outline = new Pen(Color.FromArgb(a / 4, theme.Ink), ScaleFactor))
+            {
+                g.FillPath(bg, shape);
+                g.DrawPath(outline, shape);
+                g.SetClip(shape);
+            }
+            int icon = _left ? w - h : 0;
+            UiDraw.DrawBrandIcon(g, icon + Px(9), Px(9), Px(30), _dark, 1f);
+            if (_fraction <= 0) return;
+            // Slide the contents out from behind the stationary fish.
+            int start = _left ? 0 : h, end = _left ? w - h : w;
+            if (end <= start) return;
+            g.SetClip(new Rectangle(start, 0, end-start, h), System.Drawing.Drawing2D.CombineMode.Intersect);
+            int x = start + Px(_left ? 18 : 3);
+            if (!String.IsNullOrEmpty(_error))
+            {
+                LabelText(g, _error, Small, theme.Ink, new Rectangle(x, Px(7), end - x - Px(12), Px(36)), true);
+                return;
+            }
+            int bx = end - Px(_left ? 74 : 80);
+            _yes = new Rectangle(bx, Px(9), Px(30), Px(30));
+            _no = new Rectangle(bx + Px(39), Px(9), Px(30), Px(30));
+            LabelText(g, _resume ? "继续会议记录？" : "记录腾讯会议？", Heading, theme.Ink, new Rectangle(x, Px(4), bx-x-Px(5), Px(21)));
+            LabelText(g, _notice, Small, theme.Secondary, new Rectangle(x, Px(24), bx-x-Px(5), Px(19)));
+            Choice(g, _yes, true);
+            Choice(g, _no, false);
+        }
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Dismiss(); }
+            base.OnFormClosing(e);
+        }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) { _motion.Dispose(); _expiry.Dispose(); }
+            base.Dispose(disposing);
         }
     }
 
@@ -169,12 +329,12 @@ namespace DshCaptions
         private static MeetingPrompt _prompt;
         private static bool _active, _notified, _dark, _inRoom;
         private static volatile bool _monitor;
+        private static readonly ManualResetEvent Scan = new ManualResetEvent(false);
         private static string _notice;
         private static int _hits, _misses;
         private static void Dismiss()
         {
-            if (_prompt != null && !_prompt.IsDisposed) _prompt.Close();
-            _prompt = null;
+            if (_prompt != null && !_prompt.IsDisposed && _prompt.Asking) _prompt.Dismiss();
         }
 
         private static IntPtr _room;
@@ -213,8 +373,14 @@ namespace DshCaptions
             if (_notified || _notice == null) return;
             _notified = true;
             if (_active) return;
-            _prompt = new MeetingPrompt(_notice, _dark);
-            _prompt.Show();
+            if (_prompt == null) _prompt = new MeetingPrompt();
+            _prompt.Expand();
+        }
+
+        private static int Number(Dictionary<string, object> config, string key, int fallback)
+        {
+            object value;
+            return config.TryGetValue(key, out value) && value is int ? (int)value : fallback;
         }
 
         public static void Run()
@@ -245,6 +411,11 @@ namespace DshCaptions
                                     var config = new OverlayConfig();
                                     if (state.TryGetValue("theme", out mode)) config.dshThemeMode = mode as string;
                                     _dark = config.ResolveDark();
+                                    if (_prompt == null) _prompt = new MeetingPrompt();
+                                    _prompt.Configure(state.TryGetValue("orb", out mode) && Object.Equals(mode, true),
+                                        state.TryGetValue("resume", out mode) && Object.Equals(mode, true),
+                                        _notice, _dark, Number(state, "opacity", 88), Number(state, "x", -1), Number(state, "y", -1));
+                                    if (_monitor) Scan.Set(); else Scan.Reset();
                                     if (!_monitor)
                                     {
                                         _hits = _misses = 0;
@@ -253,7 +424,8 @@ namespace DshCaptions
                                         Dismiss();
                                     }
                                     else if (_active) { if (_hits > 0) _notified = true; Dismiss(); }
-                                    else if (_prompt != null && !_prompt.IsDisposed) _prompt.UpdateNotice(_notice, _dark);
+                                    if (state.TryGetValue("error", out mode) && !String.IsNullOrEmpty(mode as string))
+                                        _prompt.Expand((string)mode);
                                     if (!ready) { ready = true; IpcOut.SendSimple("watch_ready"); }
                                 });
                             }
@@ -270,6 +442,7 @@ namespace DshCaptions
                     {
                         try
                         {
+                            Scan.WaitOne();
                             if (_monitor)
                             {
                                 known = Detect(known);
@@ -285,7 +458,8 @@ namespace DshCaptions
                 scanner.SetApartmentState(ApartmentState.MTA);
                 scanner.IsBackground = true;
                 scanner.Start();
-                Application.Run();
+                try { Application.Run(); }
+                finally { if (_prompt != null) _prompt.Dispose(); }
             }
         }
     }
