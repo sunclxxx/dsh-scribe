@@ -1974,6 +1974,8 @@ try {
     assert.match(stdout, /request_start_meeting/);
     assert.match(stdout, /pause_captions/);
     assert.equal(stdout.match(/"type":"meeting_accept"/g)?.length, 1);
+    assert.equal(stdout.match(/"type":"orb_moved"/g)?.length, 4, "One position update per drop");
+    assert.equal(stdout.match(/"type":"orb_open"/g)?.length, 1, "Only the standby click can open captions");
     assert.match(stdout, /pause_meeting/);
     assert.match(stdout, /"image":"iVBOR/);
     assert.match(stdout, /"text":"Test note"/);
@@ -2935,6 +2937,10 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       // 3) Unified slider bounds + secondaryFontScale slider
       const sliders = ui.findAll((n) => n.type === "input" && n.props?.type === "range");
       const sliderByLabel = Object.fromEntries(sliders.map((s) => [s.props["aria-label"], s]));
+      const orb = sliderByLabel["悬浮球大小"];
+      assert.deepEqual([orb.props.min, orb.props.max, orb.props.value], [36, 80, 48]);
+      assert.equal(orb.props["aria-valuetext"], "48px");
+      orb.props.onChange({ target: { value: "60" } });
       const effort = sliderByLabel["思考强度"];
       assert.equal(effort.props.max, 3);
       assert.equal(effort.props["aria-valuetext"], "自动");
@@ -2944,6 +2950,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       await new Promise(resolve => setTimeout(resolve, 130));
       await ui.flush();
       assert.ok(apiCalls.some(call => call.body?.reasoningEffort === "high"));
+      assert.ok(apiCalls.some(call => call.body?.orbSize === 60));
       assert.equal(sliderByLabel["主字幕字号"].props.min, 13);
       assert.equal(sliderByLabel["主字幕字号"].props.max, 42);
       assert.equal(sliderByLabel["副字幕字号比例"].props.min, 55);

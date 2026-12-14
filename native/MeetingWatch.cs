@@ -19,13 +19,15 @@ namespace DshCaptions
         private readonly System.Windows.Forms.Timer _motion = new System.Windows.Forms.Timer { Interval = 16 };
         private readonly System.Windows.Forms.Timer _expiry = new System.Windows.Forms.Timer();
         private readonly Stopwatch _time = new Stopwatch();
+        private enum Target { None, Orb, Body, Accept, Decline, Error }
+        private Target _pressed;
         private Point _anchor, _grab, _origin;
-        private bool _dark, _orb, _resume, _drag, _moved, _left;
+        private bool _dark, _orb, _resume, _dragging, _left;
         private string _notice = "", _error = "";
         private double _fraction, _from, _to;
-        private int _opacity = 88;
+        private int _opacity = 88, _size = 48;
         private Rectangle _yes, _no;
-        private int Diameter { get { return Px(48); } }
+        private int Diameter { get { return Px(_size); } }
         public bool Asking { get; private set; }
 
         public MeetingPrompt() : base(48, 48)
@@ -41,37 +43,41 @@ namespace DshCaptions
             _expiry.Tick += delegate { Dismiss(); };
         }
 
-        public void Configure(bool orb, bool resume, string notice, bool dark, int opacity, int x, int y)
+        public void Configure(bool orb, bool resume, string notice, bool dark, int opacity, int size, int x, int y)
         {
             _orb = orb;
             _resume = resume;
             _notice = notice;
             _dark = dark;
             _opacity = Math.Max(20, Math.Min(100, opacity));
-            if (!_drag)
+            _size = Math.Max(36, Math.Min(80, size));
+            if (_pressed == Target.None)
             {
                 var area = Screen.PrimaryScreen.WorkingArea;
-                _anchor = x == -1 && y == -1 ? new Point(area.Right - Px(80), area.Top + (area.Height - Diameter) / 2)
+                _anchor = x == -1 && y == -1 ? new Point(area.Right - Px(32) - Diameter, area.Top + (area.Height - Diameter) / 2)
                     : new Point(x, y);
             }
             Reflow();
         }
 
-        public static Rectangle Fit(Point anchor, Rectangle area, int size, int width, bool left)
+        private Point ClampOrb(Point p, Rectangle area)
         {
-            width = Math.Min(width, area.Width);
-            return new Rectangle(Math.Max(area.Left, Math.Min(area.Right - width, anchor.X - (left ? width - size : 0))),
-                Math.Max(area.Top, Math.Min(area.Bottom - size, anchor.Y)), width, size);
+            return new Point(Math.Max(area.Left, Math.Min(area.Right - Diameter, p.X)),
+                Math.Max(area.Top, Math.Min(area.Bottom - Diameter, p.Y)));
         }
 
         private void Reflow()
         {
             var area = Screen.FromPoint(_anchor).WorkingArea;
-            _anchor = Fit(_anchor, area, Diameter, Diameter, false).Location;
-            _left = _anchor.X + Diameter / 2 > area.Left + area.Width / 2;
-            int w = Diameter + (int)Math.Round(Px(252) * _fraction);
-            _frame = Fit(_anchor, area, Diameter, w, _left);
-            if (!_orb && _fraction <= 0 && _to == 0) { Hide(); return; }
+            _anchor = ClampOrb(_anchor, area);
+            int d = Diameter, left = _anchor.X - area.Left, right = area.Right - _anchor.X - d;
+            _left = left > right;
+            // Limit the extension, never shift the fish to make the prompt fit.
+            int room = Math.Max(0, Math.Max(left, right));
+            int extra = Math.Min(room, Px(252) + Math.Max(0, d - Px(48)) / 2);
+            int extension = (int)Math.Round(extra * _fraction);
+            _frame = new Rectangle(_anchor.X - (_left ? extension : 0), _anchor.Y, d + extension, d);
+            if (!_orb && !_dragging && _fraction <= 0 && _to == 0) { Hide(); return; }
             if (!Visible) { Bounds = _frame; Show(); }
             else { RenderFrame(); if (Bounds != _frame) UpdateBounds(); }
         }
@@ -93,7 +99,7 @@ namespace DshCaptions
             Asking = _error.Length == 0;
             _expiry.Stop();
             _expiry.Interval = Asking ? 40000 : 5200;
-            _expiry.Start();
+            if (!_dragging) _expiry.Start();
             Animate(1);
         }
         public void Dismiss()
@@ -104,55 +110,92 @@ namespace DshCaptions
         }
         private void Animate(double target)
         {
-            _from = _fraction;
             _to = target;
+            if (_dragging) return;
+            _from = _fraction;
             _time.Restart();
             _motion.Start();
             Reflow();
         }
 
+        private Target Hit(Point p)
+        {
+            if (!ClientRectangle.Contains(p)) return Target.None;
+            if (_motion.Enabled) return Target.Body;
+            if (_fraction == 0) return Target.Orb;
+            if (!Asking) return Target.Error;
+            if (_yes.Contains(p)) return Target.Accept;
+            if (_no.Contains(p)) return Target.Decline;
+            return Target.Body;
+        }
+
         protected override bool ActionAt(Point p) { return ClientRectangle.Contains(p); }
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            if (e.Button != MouseButtons.Left || _motion.Enabled) return;
+            if (e.Button != MouseButtons.Left) return;
+            _pressed = Hit(e.Location);
+            if (_pressed == Target.None) return;
             _origin = _anchor;
-            _grab = MousePosition;
-            _drag = Capture = true;
-            _moved = false;
+            _grab = PointToScreen(e.Location);
+            Capture = true;
         }
+
         protected override void OnMouseMove(MouseEventArgs e)
         {
-            if (!_drag || !Capture) { base.OnMouseMove(e); return; }
-            int dx = MousePosition.X - _grab.X, dy = MousePosition.Y - _grab.Y;
-            if (Math.Abs(dx) + Math.Abs(dy) > Px(4)) _moved = true;
-            if (!_moved || _fraction > 0) return;
-            var area = Screen.FromPoint(MousePosition).WorkingArea;
-            _anchor = Fit(new Point(_origin.X + dx, _origin.Y + dy), area, Diameter, Diameter, false).Location;
-            _frame.Location = Location = _anchor;
+            if (_pressed == Target.None || !Capture) { base.OnMouseMove(e); return; }
+            var cursor = PointToScreen(e.Location);
+            int dx = cursor.X - _grab.X, dy = cursor.Y - _grab.Y;
+            if (!_dragging && Math.Abs(dx) + Math.Abs(dy) <= Px(4)) return;
+
+            // Keep the grip on the fish. A drag from the text brings the ball to the pointer.
+            int offset = _grab.X - _origin.X;
+            if (offset < 0 || offset >= Diameter) offset = Diameter / 2;
+            _anchor = ClampOrb(new Point(cursor.X - offset, _origin.Y + dy), Screen.FromPoint(cursor).WorkingArea);
+            if (!_dragging)
+            {
+                _dragging = true;
+                Cursor = Cursors.SizeAll;
+                _motion.Stop();
+                _expiry.Stop();
+                _fraction = 0;
+                Reflow();
+            }
+            else if (_frame.Location != _anchor) _frame.Location = Location = _anchor;
         }
+
+        private void FinishPress()
+        {
+            _pressed = Target.None;
+            Capture = false;
+            if (!_dragging || Disposing || IsDisposed) return;
+            _dragging = false;
+            Cursor = Cursors.Hand;
+            if (_anchor != _origin) IpcOut.Send(new Dictionary<string, object> {
+                { "type", "orb_moved" }, { "x", _anchor.X }, { "y", _anchor.Y } });
+            // Detection may have been dismissed or newly triggered while the user was dragging.
+            if (_to > 0) { _expiry.Start(); Animate(1); }
+            else Reflow();
+        }
+
         protected override void OnMouseCaptureChanged(EventArgs e)
         {
-            if (!Capture) _drag = false;
+            if (!Capture && _pressed != Target.None) FinishPress();
             base.OnMouseCaptureChanged(e);
         }
+
         protected override void OnMouseUp(MouseEventArgs e)
         {
-            if (!_drag || e.Button != MouseButtons.Left) return;
-            _drag = Capture = false;
-            if (_moved)
+            if (_pressed == Target.None || e.Button != MouseButtons.Left) return;
+            Target clicked = !_dragging && Hit(e.Location) == _pressed ? _pressed : Target.None;
+            FinishPress();
+            if (clicked == Target.Orb) IpcOut.SendSimple("orb_open");
+            else if (clicked == Target.Accept || clicked == Target.Decline || clicked == Target.Error)
             {
-                if (_anchor != _origin) IpcOut.Send(new Dictionary<string, object> {
-                    { "type", "orb_moved" }, { "x", _anchor.X }, { "y", _anchor.Y } });
-                return;
-            }
-            if (_motion.Enabled || !ClientRectangle.Contains(e.Location)) return;
-            if (_fraction == 0) IpcOut.SendSimple("orb_open");
-            else if (!Asking || _yes.Contains(e.Location) || _no.Contains(e.Location))
-            {
-                if (Asking && _yes.Contains(e.Location)) IpcOut.SendSimple("meeting_accept");
+                if (clicked == Target.Accept) IpcOut.SendSimple("meeting_accept");
                 Dismiss();
             }
         }
+
         private void Choice(Graphics g, Rectangle r, bool yes)
         {
             Color c = yes ? (_dark ? Color.FromArgb(70, 222, 148) : Color.FromArgb(0, 142, 82))
@@ -188,23 +231,31 @@ namespace DshCaptions
                 g.SetClip(shape);
             }
             int icon = _left ? w - h : 0;
-            UiDraw.DrawBrandIcon(g, icon + Px(9), Px(9), Px(30), _dark, 1f);
+            int art = Math.Max(Px(28), (h * 3 + 2) / 4);
+            int inset = (h - art) / 2;
+            UiDraw.DrawBrandIcon(g, icon + inset, inset, art, _dark, 1f);
             if (_fraction <= 0) return;
             // Slide the contents out from behind the stationary fish.
             int start = _left ? 0 : h, end = _left ? w - h : w;
             if (end <= start) return;
             g.SetClip(new Rectangle(start, 0, end-start, h), System.Drawing.Drawing2D.CombineMode.Intersect);
-            int x = start + Px(_left ? 18 : 3);
+            int x = start + (_left ? Math.Max(Px(18), h / 3) : Px(4));
             if (!String.IsNullOrEmpty(_error))
             {
-                LabelText(g, _error, Small, theme.Ink, new Rectangle(x, Px(7), end - x - Px(12), Px(36)), true);
+                int height = Math.Min(Px(36), h - Px(4));
+                LabelText(g, _error, Small, theme.Ink, new Rectangle(x, (h-height)/2, end-x-Px(12), height), true);
                 return;
             }
-            int bx = end - Px(_left ? 74 : 80);
-            _yes = new Rectangle(bx, Px(9), Px(30), Px(30));
-            _no = new Rectangle(bx + Px(39), Px(9), Px(30), Px(30));
-            LabelText(g, _resume ? "继续会议记录？" : "记录腾讯会议？", Heading, theme.Ink, new Rectangle(x, Px(4), bx-x-Px(5), Px(21)));
-            LabelText(g, _notice, Small, theme.Secondary, new Rectangle(x, Px(24), bx-x-Px(5), Px(19)));
+            int button = Math.Min(h - Px(10), Math.Min(Px(34), Math.Max(Px(30), h / 2)));
+            int margin = _left ? Px(5) : Math.Max(Px(11), (h - button) / 2);
+            int bx = end - margin - 2 * button - Px(9);
+            _yes = new Rectangle(bx, (h - button) / 2, button, button);
+            _no = new Rectangle(bx + button + Px(9), _yes.Y, button, button);
+            int top = Math.Max(0, (h - Px(40)) / 2);
+            int mid = h / 2 + Px(1);
+            int width = bx - x - Px(5);
+            LabelText(g, _resume ? "继续会议记录？" : "记录腾讯会议？", Heading, theme.Ink, new Rectangle(x, top, width, mid-top));
+            LabelText(g, _notice, Small, theme.Secondary, new Rectangle(x, mid, width, h-top-mid));
             Choice(g, _yes, true);
             Choice(g, _no, false);
         }
@@ -414,7 +465,8 @@ namespace DshCaptions
                                     if (_prompt == null) _prompt = new MeetingPrompt();
                                     _prompt.Configure(state.TryGetValue("orb", out mode) && Object.Equals(mode, true),
                                         state.TryGetValue("resume", out mode) && Object.Equals(mode, true),
-                                        _notice, _dark, Number(state, "opacity", 88), Number(state, "x", -1), Number(state, "y", -1));
+                                        _notice, _dark, Number(state, "opacity", 88), Number(state, "size", 48),
+                                        Number(state, "x", -1), Number(state, "y", -1));
                                     if (_monitor) Scan.Set(); else Scan.Reset();
                                     if (!_monitor)
                                     {

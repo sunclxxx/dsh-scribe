@@ -65,24 +65,62 @@ function Wait-Transition {
 Wait-Transition
 Assert-WindowCondition ($popup.Asking -and $popup.Width -gt $popup.Height * 4) 'Prompt did not expand'
 $area = [Windows.Forms.Screen]::PrimaryScreen.WorkingArea
-$popup.Configure($true,$false,'Offline test',$false,70,$area.Right-4,$area.Bottom-2)
-Assert-WindowCondition ($area.Contains($popup.Bounds)) 'Island escaped lower right'
-$right = $popup.Right
-function Invoke-IslandButton($window, $name) {
-    $rect = $window.GetType().GetField($name, $private).GetValue($window)
-    $eventArgs = [Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left, 1,
-        [int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2), 0)
-    foreach ($method in 'OnMouseDown','OnMouseUp') {
-        $window.GetType().GetMethod($method, $private).Invoke($window, @($eventArgs))
-    }
+$defaultSize = $popup.Height
+function Invoke-IslandMouse($method, [int]$x, [int]$y) {
+    $e = [Windows.Forms.MouseEventArgs]::new([Windows.Forms.MouseButtons]::Left, 1,
+        $x - $popup.Left, $y - $popup.Top, 0)
+    $popup.GetType().GetMethod($method, $private).Invoke($popup, @($e))
 }
-Invoke-IslandButton $popup '_no'
+function Get-IslandField($name) { $popup.GetType().GetField($name, $private).GetValue($popup) }
+foreach ($diameter in 36,80,48) {
+    $popup.Configure($true,$false,'Offline test',$false,70,$diameter,$area.Right-4,$area.Bottom-2)
+    $expected = $defaultSize * $diameter / 48
+    Assert-WindowCondition ([Math]::Abs($popup.Height - $expected) -le 1) 'Incorrect button size'
+    Assert-WindowCondition ($area.Contains($popup.Bounds)) 'Resized prompt escaped work area'
+    $yes = Get-IslandField '_yes'
+    $no = Get-IslandField '_no'
+    Assert-WindowCondition ($popup.ClientRectangle.Contains($yes) -and $popup.ClientRectangle.Contains($no) -and
+        $yes.Right -lt $no.Left -and $no.Right -lt $popup.Width - $popup.Height) 'Prompt targets overlap'
+    Assert-WindowCondition ([Math]::Abs($yes.Top + $yes.Bottom - $popup.Height) -le 1) 'Choice not centered'
+}
+Assert-WindowCondition ($area.Contains($popup.Bounds)) 'Island escaped lower right'
+# Press the fish on the right. The same window must become a ball until release.
+$half = [int]($popup.Height/2)
+Invoke-IslandMouse 'OnMouseDown' ($popup.Right-$half) ($popup.Top+$half)
+Invoke-IslandMouse 'OnMouseMove' ($area.Left+100) ($area.Top+100)
+Assert-WindowCondition ($popup.Asking -and $popup.Visible -and $popup.Width -eq $popup.Height -and
+    $popup.Capture -and !(Get-IslandField '_expiry').Enabled) 'Drag did not fold or suspend expiry'
+Invoke-IslandMouse 'OnMouseMove' ($area.Left+2) ($area.Top+2)
+Assert-WindowCondition ($popup.Top -eq $area.Top -and $popup.Left -eq $area.Left) 'Drag missed upper left'
+Invoke-IslandMouse 'OnMouseUp' ($area.Left+2) ($area.Top+2)
+Wait-Transition
+Assert-WindowCondition ($popup.Left -eq $area.Left -and $popup.Width -gt $popup.Height * 4 -and
+    $popup.Asking -and (Get-IslandField '_expiry').Enabled -and $area.Contains($popup.Bounds)) 'Failed to reopen to the right'
+
+# Drag by the text in the reverse direction. The ball follows the pointer, not the old text offset.
+Invoke-IslandMouse 'OnMouseDown' ($popup.Left + 2*$popup.Height) ($popup.Top + $half)
+Invoke-IslandMouse 'OnMouseMove' ($area.Right-120) ($area.Bottom-100)
+Assert-WindowCondition ($popup.Width -eq $popup.Height -and $popup.Left -eq $area.Right-120-$half) 'Body drag missed pointer'
+Invoke-IslandMouse 'OnMouseMove' ($area.Right-2) ($area.Bottom-2)
+$right = $popup.Right
+Invoke-IslandMouse 'OnMouseUp' ($area.Right-2) ($area.Bottom-2)
+Wait-Transition
+Assert-WindowCondition ($popup.Right -eq $right -and $right -eq $area.Right -and $popup.Bottom -eq $area.Bottom -and
+    $popup.Asking -and $popup.Width -gt $popup.Height * 4 -and $area.Contains($popup.Bounds)) 'Failed to reopen to the left'
+function Invoke-IslandButton($name) {
+    $rect = Get-IslandField $name
+    $x = $popup.Left + [int]($rect.X + $rect.Width / 2)
+    $y = $popup.Top + [int]($rect.Y + $rect.Height / 2)
+    Invoke-IslandMouse 'OnMouseDown' $x $y
+    Invoke-IslandMouse 'OnMouseUp' $x $y
+}
+Invoke-IslandButton '_no'
 Wait-Transition
 Assert-WindowCondition ($popup.Width -eq $popup.Height -and $popup.Right -eq $right) 'Right anchor drift'
 $observe.Invoke($null,@($true))
 Assert-WindowCondition (!$popup.Asking) 'Reprompted within one meeting'
 foreach ($step in 1..4) { $observe.Invoke($null,@($false)) }
-$popup.Configure($true,$false,'Offline test',$true,70,$area.Left-1,$area.Top-2)
+$popup.Configure($true,$false,'Offline test',$true,70,48,$area.Left+1,$area.Top+2)
 $left = $popup.Left
 $observe.Invoke($null,@($true))
 $observe.Invoke($null,@($true))
@@ -90,10 +128,42 @@ Wait-Transition
 Assert-WindowCondition ($popup.Asking -and $popup.Left -eq $left -and $area.Contains($popup.Bounds)) 'Left expansion failed'
 $orbFrame = $popup.GetType().BaseType.GetField('_surface', $private).GetValue($popup)
 Assert-WindowCondition ($orbFrame.GetPixel([int]($popup.Width*.48),6).A -in 177..180) 'Prompt alpha changed'
-Invoke-IslandButton $popup '_yes'
+Invoke-IslandButton '_yes'
 foreach ($step in 1..4) { $observe.Invoke($null,@($false)) }
 Wait-Transition
 Assert-WindowCondition (!$popup.Asking -and $popup.Width -eq $popup.Height) 'Prompt did not return to orb'
+# A real room exit while dragging must cancel the pending re-expansion, even if
+# only the prompt was visible (caption mode). Dragging off a choice is not a click.
+$popup.Configure($false,$false,'Offline test',$true,70,36,$area.Left+5,$area.Top+5)
+$observe.Invoke($null,@($true))
+$observe.Invoke($null,@($true))
+Wait-Transition
+$choice = Get-IslandField '_yes'
+Invoke-IslandMouse 'OnMouseDown' ($popup.Left+$choice.X+8) ($popup.Top+$choice.Y+8)
+Invoke-IslandMouse 'OnMouseMove' ($area.Right-60) ($area.Bottom-60)
+Assert-WindowCondition ($popup.Visible -and $popup.Asking -and $popup.Width -eq $popup.Height) 'Prompt-only drag failed'
+foreach ($step in 1..4) { $observe.Invoke($null,@($false)) }
+Invoke-IslandMouse 'OnMouseUp' ($area.Right-60) ($area.Bottom-60)
+Wait-Transition
+Assert-WindowCondition (!$popup.Asking -and !$popup.Visible) 'Stale prompt reopened after leaving'
+# Normal standby clicks still open the caption bar. A reminder that arrives mid-drag waits for release.
+$popup.Configure($true,$false,'Offline test',$true,70,80,-1,-1)
+$half = [int]($popup.Height/2)
+$x = $popup.Left + $half
+$y = $popup.Top + $half
+Invoke-IslandMouse 'OnMouseDown' $x $y
+Invoke-IslandMouse 'OnMouseMove' ($x+1) $y
+Invoke-IslandMouse 'OnMouseUp' ($x+1) $y
+Invoke-IslandMouse 'OnMouseDown' $x $y
+Invoke-IslandMouse 'OnMouseMove' ($area.Left+120) ($area.Top+120)
+$observe.Invoke($null,@($true))
+$observe.Invoke($null,@($true))
+Wait-Transition
+Assert-WindowCondition ($popup.Asking -and $popup.Width -eq $popup.Height) 'Expanded during a drag'
+$left = $popup.Left
+Invoke-IslandMouse 'OnMouseUp' ($area.Left+120) ($area.Top+120)
+Wait-Transition
+Assert-WindowCondition ($popup.Asking -and $popup.Left -eq $left -and $popup.Width -gt $popup.Height) 'Lost new prompt on drop'
 $popup.Dispose()
 
 $form = [Activator]::CreateInstance($type, [object[]]@([Action]{},[Action]{}))

@@ -219,7 +219,7 @@ test("standby has no tray registration, and closing captions keeps detection ali
   assert.equal((await toggle({ target: "bad", enabled: true })).status, 400);
   await toggle({ target: "captions", enabled: true });
   assert.ok((await state()).captionsVisible);
-  assert.deepEqual(Object.keys(JSON.parse(watcher.config)).sort(), ["active", "error", "monitor", "notice", "opacity", "orb", "resume", "theme", "x", "y"]);
+  assert.deepEqual(Object.keys(JSON.parse(watcher.config)).sort(), ["active", "error", "monitor", "notice", "opacity", "orb", "resume", "size", "theme", "x", "y"]);
   await configure({ meetingAudioSource: "WeMeetApp.exe" });
   assert.match(JSON.parse(watcher.config).notice, /腾讯会议/);
   await configure({ meetingAudioSource: "system" });
@@ -288,6 +288,14 @@ test("standby has no tray registration, and closing captions keeps detection ali
   saveSettings(DEFAULT_SETTINGS);
 });
 
+test("floating button size migrates old settings and is bounded independently of opacity and position", () => {
+  const base = sanitizeSettings({ orbOpacity: 57, orbX: -320, orbY: 40 });
+  assert.equal(base.orbSize, 48);
+  for (const [input, size] of [[0, 36], [300, 80], [51.75, 52], [null, 48], [NaN, 48], ["70px", 48]]) {
+    assert.deepEqual(sanitizeSettings({ orbSize: input }, base), { ...base, orbSize: size });
+  }
+});
+
 test("enabling restores the floating button, never audio, even after legacy auto-start", async t => {
   saveSettings({ ...DEFAULT_SETTINGS, backgroundEnabled: false, autoStartOnBoot: true,
     translationEnabled: false, orbOpacity: 64, captionAudioSource: "chrome", meetingPrompts: true });
@@ -306,9 +314,15 @@ test("enabling restores the floating button, never audio, even after legacy auto
   const state = async () => (await host.invokeApi("GET", "/state")).data.status;
   assert.equal((await state()).orbVisible, true);
   assert.equal(JSON.parse(watcher.config).opacity, 64);
+  assert.equal(JSON.parse(watcher.config).size, 48);
+  assert.equal((await host.invokeApi("POST", "/settings", { orbSize: 56 })).status, 200);
+  assert.equal(JSON.parse(watcher.config).size, 56);
+  assert.equal(loadSettings().orbSize, 56);
   assert.equal(loadSettings().autoStartOnBoot, false);
   watcher.onOrb({ type: "orb_moved", x: -400, y: 31 });
   assert.equal(loadSettings().orbX, -400);
+  assert.deepEqual([loadSettings().orbY, loadSettings().orbSize, loadSettings().orbOpacity], [31, 56, 64]);
+  assert.deepEqual([JSON.parse(watcher.config).x, JSON.parse(watcher.config).y], [-400, 31]);
   watcher.onOrb({ type: "orb_open" });
   await tick();
   assert.equal(launches, 0);
