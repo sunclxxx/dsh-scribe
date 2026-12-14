@@ -160,10 +160,59 @@ $observe.Invoke($null,@($true))
 $observe.Invoke($null,@($true))
 Wait-Transition
 Assert-WindowCondition ($popup.Asking -and $popup.Width -eq $popup.Height) 'Expanded during a drag'
-$left = $popup.Left
 Invoke-IslandMouse 'OnMouseUp' ($area.Left+120) ($area.Top+120)
 Wait-Transition
-Assert-WindowCondition ($popup.Asking -and $popup.Left -eq $left -and $popup.Width -gt $popup.Height) 'Lost new prompt on drop'
+Assert-WindowCondition ($popup.Asking -and $popup.Left -eq $area.Left -and $popup.Width -gt $popup.Height) 'Lost new prompt on drop'
+$popup.Dismiss()
+Wait-Transition
+
+# Use the real WinForms timer and layered bitmap. Shorten only the idle delay.
+function Send-IslandHover($enter) {
+    $method = if ($enter) { 'OnMouseEnter' } else { 'OnMouseLeave' }
+    $popup.GetType().GetMethod($method, $private).Invoke($popup, @([EventArgs]::Empty))
+}
+$delay = Get-IslandField '_hideDelay'
+Assert-WindowCondition ($delay.Interval -eq 3000) 'Idle delay changed'
+$delay.Interval = 60
+$cx = $area.Left + [int]($area.Width/2)
+$cy = $area.Top + [int]($area.Height/2)
+foreach ($pos in @(
+    @('left', ($area.Left+65), $cy),
+    @('right', ($area.Right-115), $cy),
+    @('top', $cx, ($area.Top+65)),
+    @('bottom', $cx, ($area.Bottom-115))
+)) {
+    $edge = $pos[0]
+    $popup.Configure($true,$false,'Offline test',$false,70,48,$pos[1],$pos[2])
+    $full = $popup.Bounds
+    Assert-WindowCondition ((Get-IslandField '_edge') -eq $edge -and $full.$edge -eq $area.$edge) "Incorrect dock $edge"
+    Send-IslandHover $false
+    Wait-Transition
+    $tucked = $popup.Bounds
+    $short = [Math]::Min($tucked.Width,$tucked.Height)
+    $frame = $popup.GetType().BaseType.GetField('_surface', $private).GetValue($popup)
+    Assert-WindowCondition ($tucked.$edge -eq $area.$edge -and $area.Contains($tucked) -and
+        $short -eq [Math]::Ceiling($full.Height/2) -and $frame.Size -eq $tucked.Size -and
+        !$delay.Enabled -and !(Get-IslandField '_motion').Enabled) "Half hide did not settle at $edge"
+    Assert-WindowCondition ($frame.GetPixel([int]($frame.Width/2),[int]($frame.Height/2)).A -gt 0) "Empty cropped surface at $edge"
+    Send-IslandHover $true
+    Wait-Transition
+    Assert-WindowCondition ($popup.Bounds -eq $full -and !$delay.Enabled) "Hover failed to restore $edge"
+}
+# The ball is on the bottom edge. Resizing keeps that edge even close to a corner.
+$popup.Configure($true,$false,'Offline test',$true,70,36,$area.Right-85,$area.Bottom-80,'bottom')
+Assert-WindowCondition ($popup.Bottom -eq $area.Bottom) 'Dock was lost on resize'
+Send-IslandHover $false
+Wait-Transition
+Assert-WindowCondition ($popup.Height -lt $popup.Width) 'Expected a tucked ball before the prompt'
+$popup.Expand('')
+Wait-Transition
+Assert-WindowCondition ($popup.Asking -and $popup.Bottom -eq $area.Bottom -and $area.Contains($popup.Bounds) -and
+    $popup.Width -gt $popup.Height * 4 -and !$delay.Enabled) 'Tucked ball failed to reveal prompt'
+$popup.Dismiss()
+$popup.Configure($false,$false,'Offline test',$false,70,48,-1,-1)
+Wait-Transition
+Assert-WindowCondition (!$popup.Visible -and !$delay.Enabled) 'Disabled button returned after dismissal'
 $popup.Dispose()
 
 $form = [Activator]::CreateInstance($type, [object[]]@([Action]{},[Action]{}))
@@ -180,6 +229,20 @@ try {
     $item.sourceText = 'Short phrase'
     $item.translatedText = '短句'
     $items.Add($item)
+    $config.orbEnabled = $false
+    $form.UpdateConfig($config)
+    $form.SetListening($true, $false, $false, '')
+    $form.UpdateContent($items, '', $false, '', '', 0, $true, $null, '')
+    Assert-WindowCondition (!(Get-OverlayField '_idle').Enabled) 'Caption timer armed without a return button'
+    $config.orbEnabled = $true
+    $form.UpdateConfig($config)
+    Assert-WindowCondition ((Get-OverlayField '_idle').Enabled) 'Caption timer failed to restart on config alone'
+    $config.orbEnabled = $false
+    $form.UpdateConfig($config)
+    Assert-WindowCondition (!(Get-OverlayField '_idle').Enabled) 'Caption timer did not disarm on config alone'
+    $config.orbEnabled = $true
+    $form.UpdateConfig($config)
+    $form.SetListening($false, $false, $false, '')
     $item.speaker = 'Speaker 1'
     $form.UpdateContent($items, '', $true, 'Test', '1', 0, $false, $null, '')
     [Windows.Forms.Application]::DoEvents()

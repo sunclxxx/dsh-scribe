@@ -522,6 +522,7 @@ namespace DshCaptions
         public string overlayTheme = "dsh";
         public string fontFamily = "auto";
         public bool fontBold, meetingFontBold, meetingSpeakerBold = true;
+        public bool orbEnabled = true, backgroundEnabled = true;
         public string dshThemeMode = "system";
         public int fontSize = 21;
         public double secondaryFontScale = 0.74;
@@ -558,6 +559,8 @@ namespace DshCaptions
             if (d.TryGetValue("overlayTheme", out v) && v is string) overlayTheme = (string)v;
             if (d.TryGetValue("fontBold", out v) && v is bool) fontBold = (bool)v;
             if (d.TryGetValue("meetingFontBold", out v) && v is bool) meetingFontBold = (bool)v;
+            if (d.TryGetValue("orbEnabled", out v) && v is bool) orbEnabled = (bool)v;
+            if (d.TryGetValue("backgroundEnabled", out v) && v is bool) backgroundEnabled = (bool)v;
             if (d.TryGetValue("meetingSpeakerBold", out v) && v is bool) meetingSpeakerBold = (bool)v;
             if (d.TryGetValue("fontFamily", out v) && v is string) fontFamily = (string)v;
             if (d.TryGetValue("dshThemeMode", out v) && v is string) dshThemeMode = (string)v;
@@ -3514,7 +3517,7 @@ namespace DshCaptions
         private List<RenderItem> _items = new List<RenderItem>();
         private string _statusHint = "实时字幕已静默就绪 · 正在聆听音频...";
         private MeetingWindow _meeting;
-        private bool _stayHidden, _paused, _meetingPaused, _collapsed;
+        private bool _stayHidden, _paused, _meetingPaused, _collapsed, _allPaused;
         private string _meetingId;
         private readonly System.Windows.Forms.Timer _idle = new System.Windows.Forms.Timer { Interval = 15000 };
         private readonly System.Windows.Forms.Timer _frameTimer = new System.Windows.Forms.Timer { Interval = 16 };
@@ -4026,6 +4029,7 @@ namespace DshCaptions
                 if (_resizeEdge != 0) next.overlayWidth = _cfg.overlayWidth;
             }
             _cfg = next;
+            SyncIdleTimer();
             if (_meeting != null) _meeting.Configure(_cfg);
 
             UpdateDpiScale();
@@ -4122,6 +4126,13 @@ namespace DshCaptions
             if (!_stayHidden && !_frameTimer.Enabled && !IsDisposed) _frameTimer.Start();
         }
 
+        // Configuration and render messages are deduplicated independently.
+        // The orb switch must take effect even if there is no new caption frame.
+        private void SyncIdleTimer()
+        {
+            _idle.Enabled = _allPaused && _cfg.orbEnabled && _cfg.backgroundEnabled;
+        }
+
         public void SetListening(bool paused, bool meetingPaused, bool collapsed, string id)
         {
             _paused = paused;
@@ -4151,9 +4162,8 @@ namespace DshCaptions
                 _meeting.Dispose();
                 _meeting = null;
             }
-            bool idle = !_collapsed && (!captionsVisible || _paused) && (!recording || _meetingPaused);
-            if (idle && !_idle.Enabled) _idle.Start();
-            if (!idle) _idle.Stop();
+            _allPaused = !_collapsed && (!captionsVisible || _paused) && (!recording || _meetingPaused);
+            SyncIdleTimer();
             captionsVisible = captionsVisible && !_collapsed;
             _items = (recording ? captions : items) ?? new List<RenderItem>();
             _statusHint = (recording ? captionHint : statusHint) ?? "";

@@ -18,12 +18,15 @@ namespace DshCaptions
     {
         private readonly System.Windows.Forms.Timer _motion = new System.Windows.Forms.Timer { Interval = 16 };
         private readonly System.Windows.Forms.Timer _expiry = new System.Windows.Forms.Timer();
+        private readonly System.Windows.Forms.Timer _hideDelay = new System.Windows.Forms.Timer { Interval = 3000 };
         private readonly Stopwatch _time = new Stopwatch();
         private enum Target { None, Orb, Body, Accept, Decline, Error }
         private Target _pressed;
         private Point _anchor, _grab, _origin;
-        private bool _dark, _orb, _resume, _dragging, _left;
+        private bool _dark, _orb, _resume, _dragging, _left, _hover;
+        private string _edge = "";
         private string _notice = "", _error = "";
+        // A single animation runs from -1 (half hidden) through 0 (ball) to 1 (prompt).
         private double _fraction, _from, _to;
         private int _opacity = 88, _size = 48;
         private Rectangle _yes, _no;
@@ -35,16 +38,38 @@ namespace DshCaptions
             Text = "听译助手 · 悬浮球";
             _anchor = Location;
             _motion.Tick += delegate {
-                double t = Math.Min(1, _time.Elapsed.TotalMilliseconds / 230.0);
+                double duration = (_to > 0 || _from > 0) ? 230.0 : 160.0;
+                double t = Math.Min(1, _time.Elapsed.TotalMilliseconds / duration);
                 _fraction = _from + (_to - _from) * (1 - Math.Pow(1 - t, 3));
                 if (t >= 1) { _motion.Stop(); _fraction = _to; }
                 Reflow();
             };
             _expiry.Tick += delegate { Dismiss(); };
+            _hideDelay.Tick += delegate {
+                _hideDelay.Stop();
+                if (CanTuck) Animate(-1);
+            };
         }
 
-        public void Configure(bool orb, bool resume, string notice, bool dark, int opacity, int size, int x, int y)
+        private bool CanTuck
         {
+            get { return Visible && _orb && !_hover && !_dragging && _pressed == Target.None &&
+                !_motion.Enabled && _to == 0 && _fraction == 0; }
+        }
+
+        private void ScheduleHide()
+        {
+            if (CanTuck) _hideDelay.Start();
+            else _hideDelay.Stop();
+        }
+
+        public void Configure(bool orb, bool resume, string notice, bool dark, int opacity, int size, int x, int y, string edge = "")
+        {
+            if ((!orb || size != _size) && _to <= 0 && (_to < 0 || _fraction < 0))
+            {
+                _motion.Stop();
+                _fraction = _to = 0;
+            }
             _orb = orb;
             _resume = resume;
             _notice = notice;
@@ -54,8 +79,9 @@ namespace DshCaptions
             if (_pressed == Target.None)
             {
                 var area = Screen.PrimaryScreen.WorkingArea;
-                _anchor = x == -1 && y == -1 ? new Point(area.Right - Px(32) - Diameter, area.Top + (area.Height - Diameter) / 2)
-                    : new Point(x, y);
+                bool initial = x == -1 && y == -1 && String.IsNullOrEmpty(edge);
+                _anchor = initial ? new Point(area.Right - Diameter, area.Top + (area.Height - Diameter) / 2) : new Point(x, y);
+                _edge = initial ? "right" : edge;
             }
             Reflow();
         }
@@ -66,20 +92,57 @@ namespace DshCaptions
                 Math.Max(area.Top, Math.Min(area.Bottom - Diameter, p.Y)));
         }
 
+        // Keep the saved anchor at the full ball's top-left, independent of animation.
+        private void DockOrb(Rectangle area, string edge)
+        {
+            _anchor = ClampOrb(_anchor, area);
+            int right = area.Right - Diameter, bottom = area.Bottom - Diameter;
+            if (edge != "left" && edge != "right" && edge != "top" && edge != "bottom")
+            {
+                int l = _anchor.X - area.Left, r = right - _anchor.X;
+                int t = _anchor.Y - area.Top, b = bottom - _anchor.Y;
+                int nearest = Math.Min(Math.Min(l, r), Math.Min(t, b));
+                edge = nearest == l ? "left" : nearest == r ? "right" : nearest == t ? "top" : "bottom";
+            }
+            _edge = edge;
+            if (edge == "left") _anchor.X = area.Left;
+            else if (edge == "right") _anchor.X = right;
+            else if (edge == "top") _anchor.Y = area.Top;
+            else _anchor.Y = bottom;
+        }
+
         private void Reflow()
         {
             var area = Screen.FromPoint(_anchor).WorkingArea;
-            _anchor = ClampOrb(_anchor, area);
+            if (!_dragging) DockOrb(area, _edge);
             int d = Diameter, left = _anchor.X - area.Left, right = area.Right - _anchor.X - d;
             _left = left > right;
             // Limit the extension, never shift the fish to make the prompt fit.
             int room = Math.Max(0, Math.Max(left, right));
             int extra = Math.Min(room, Px(252) + Math.Max(0, d - Px(48)) / 2);
-            int extension = (int)Math.Round(extra * _fraction);
+            int extension = (int)Math.Round(extra * Math.Max(0, _fraction));
             _frame = new Rectangle(_anchor.X - (_left ? extension : 0), _anchor.Y, d + extension, d);
-            if (!_orb && !_dragging && _fraction <= 0 && _to == 0) { Hide(); return; }
+
+            // Crop the native surface itself. The concealed portion must not intercept
+            // clicks on the taskbar or bleed onto the next monitor at a shared edge.
+            if (_fraction < 0)
+            {
+                int cut = (int)Math.Floor(-_fraction * d / 2);
+                if (_edge == "left" || _edge == "right") _frame.Width -= cut;
+                else _frame.Height -= cut;
+                if (_edge == "right") _frame.X += cut;
+                if (_edge == "bottom") _frame.Y += cut;
+            }
+            if (!_orb && !_dragging && _fraction <= 0 && _to <= 0)
+            {
+                _hideDelay.Stop();
+                _hover = false;
+                Hide();
+                return;
+            }
             if (!Visible) { Bounds = _frame; Show(); }
             else { RenderFrame(); if (Bounds != _frame) UpdateBounds(); }
+            ScheduleHide();
         }
 
         private Rectangle _frame;
@@ -106,10 +169,11 @@ namespace DshCaptions
         {
             _expiry.Stop();
             Asking = false;
-            if (_to != 0) Animate(0);
+            if (_to > 0) Animate(0);
         }
         private void Animate(double target)
         {
+            _hideDelay.Stop();
             _to = target;
             if (_dragging) return;
             _from = _fraction;
@@ -121,12 +185,27 @@ namespace DshCaptions
         private Target Hit(Point p)
         {
             if (!ClientRectangle.Contains(p)) return Target.None;
+            if (_fraction <= 0 && _to <= 0) return Target.Orb;
             if (_motion.Enabled) return Target.Body;
-            if (_fraction == 0) return Target.Orb;
             if (!Asking) return Target.Error;
             if (_yes.Contains(p)) return Target.Accept;
             if (_no.Contains(p)) return Target.Decline;
             return Target.Body;
+        }
+
+        protected override void OnMouseEnter(EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hover = true;
+            _hideDelay.Stop();
+            if (_to < 0) Animate(0);
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hover = false;
+            ScheduleHide();
         }
 
         protected override bool ActionAt(Point p) { return ClientRectangle.Contains(p); }
@@ -135,6 +214,7 @@ namespace DshCaptions
             if (e.Button != MouseButtons.Left) return;
             _pressed = Hit(e.Location);
             if (_pressed == Target.None) return;
+            _hideDelay.Stop();
             _origin = _anchor;
             _grab = PointToScreen(e.Location);
             Capture = true;
@@ -157,6 +237,7 @@ namespace DshCaptions
                 Cursor = Cursors.SizeAll;
                 _motion.Stop();
                 _expiry.Stop();
+                if (_to < 0) _to = 0;
                 _fraction = 0;
                 Reflow();
             }
@@ -167,11 +248,15 @@ namespace DshCaptions
         {
             _pressed = Target.None;
             Capture = false;
-            if (!_dragging || Disposing || IsDisposed) return;
+            if (Disposing || IsDisposed) return;
+            if (!_dragging) { ScheduleHide(); return; }
             _dragging = false;
             Cursor = Cursors.Hand;
-            if (_anchor != _origin) IpcOut.Send(new Dictionary<string, object> {
-                { "type", "orb_moved" }, { "x", _anchor.X }, { "y", _anchor.Y } });
+            string previous = _edge;
+            DockOrb(Screen.FromPoint(_anchor).WorkingArea, "");
+            _hover = new Rectangle(_anchor, new Size(Diameter, Diameter)).Contains(MousePosition);
+            if (_anchor != _origin || _edge != previous) IpcOut.Send(new Dictionary<string, object> {
+                { "type", "orb_moved" }, { "x", _anchor.X }, { "y", _anchor.Y }, { "edge", _edge } });
             // Detection may have been dismissed or newly triggered while the user was dragging.
             if (_to > 0) { _expiry.Start(); Animate(1); }
             else Reflow();
@@ -220,7 +305,9 @@ namespace DshCaptions
 
         protected override void DrawSurface(Graphics g)
         {
-            int w = _frame.Width, h = Diameter, a = (int)Math.Round(255 * _opacity / 100.0);
+            int h = Diameter, w = Math.Max(h, _frame.Width), a = (int)Math.Round(255 * _opacity / 100.0);
+            if (_fraction < 0 && (_edge == "left" || _edge == "top"))
+                g.TranslateTransform(_frame.Width - h, _frame.Height - h);
             var theme = ScribeTheme.For(_dark);
             using (var shape = UiDraw.CreatePill(new RectangleF(1, 1, w - 2, h - 2)))
             using (var bg = new SolidBrush(Color.FromArgb(a, theme.Surface)))
@@ -266,7 +353,7 @@ namespace DshCaptions
         }
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { _motion.Dispose(); _expiry.Dispose(); }
+            if (disposing) { _motion.Dispose(); _expiry.Dispose(); _hideDelay.Dispose(); }
             base.Dispose(disposing);
         }
     }
@@ -466,7 +553,8 @@ namespace DshCaptions
                                     _prompt.Configure(state.TryGetValue("orb", out mode) && Object.Equals(mode, true),
                                         state.TryGetValue("resume", out mode) && Object.Equals(mode, true),
                                         _notice, _dark, Number(state, "opacity", 88), Number(state, "size", 48),
-                                        Number(state, "x", -1), Number(state, "y", -1));
+                                        Number(state, "x", -1), Number(state, "y", -1),
+                                        state.TryGetValue("edge", out mode) ? mode as string : "");
                                     if (_monitor) Scan.Set(); else Scan.Reset();
                                     if (!_monitor)
                                     {

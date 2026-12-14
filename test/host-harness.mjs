@@ -122,7 +122,7 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
       if (deps.includes("webServer")) {
         cb({
           connection: {
-            admit: () => (allowAuth ? {} : { rejection: "forbidden" })
+            admit: () => (allowAuth ? { peer: { principal: { kind: "owner" } } } : { rejection: "forbidden" })
           },
           webServer: {
             register(route) {
@@ -143,7 +143,7 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
 
   apply(mockHostCtx);
 
-  async function invokeApi(method, subPath, bodyObj, rawBody, headers = {}) {
+  async function invokeApi(method, subPath, bodyObj, rawBody, headers = {}, peer) {
     const req = new EventEmitter();
     req.method = method;
     req.url = subPath.startsWith("http") ? subPath : `/dsh-captions/api${subPath}`;
@@ -163,7 +163,7 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
         else rawOut += chunk || "";
       }
     };
-    const promise = registeredRoute.handler(req, res);
+    const promise = registeredRoute.handler(req, res, peer);
     if (rawBody !== undefined) {
       req.emit("data", Buffer.from(rawBody, "utf8"));
     } else if (bodyObj !== undefined) {
@@ -174,7 +174,7 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
     return { status: statusCode, data: Buffer.isBuffer(rawOut) ? rawOut : JSON.parse(rawOut) };
   }
 
-  function openSseClient() {
+  function openSseClient(peer) {
     const req = new EventEmitter();
     req.method = "GET";
     req.url = "/dsh-captions/api/events";
@@ -210,9 +210,10 @@ export function createHostHarness(llmOverrides = {}, extraOptions = {}) {
     res.end = () => {
       closed = true;
     };
-    void registeredRoute.handler(req, res);
+    void registeredRoute.handler(req, res, peer);
     return {
       statusCode,
+      get closed() { return closed; },
       events,
       res,
       req,

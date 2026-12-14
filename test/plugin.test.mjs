@@ -1258,6 +1258,29 @@ describe("4. lib/index.js — HTTP/SSE routes, theme, serialized queue, models-u
     } finally { await host.cleanup(); }
   });
 
+  it("uses the authenticated DSH 0.3 owner directly and closes the event stream when the peer expires", async () => {
+    const host = createHostHarness();
+    const controller = new AbortController();
+    const owner = { principal: { kind: "owner" }, signal: controller.signal };
+    const state = peer => host.invokeApi("GET", "/state", undefined, undefined, {}, peer);
+    try {
+      assert.equal(host.registeredRoute.auth, "required");
+      assert.equal((await state({ principal: { kind: "guest" } })).status, 403);
+      assert.equal((await state({})).status, 403);
+      host.setAuth(false); // no secondary admission when DSH already gave the route a peer
+      assert.equal((await state(owner)).status, 200);
+      assert.equal((await host.invokeApi("POST", "/settings", { orbEnabled: false }, undefined,
+        { origin: "http://invalid.example", host: "localhost" }, owner)).status, 403);
+      const stream = host.openSseClient(owner);
+      assert.equal(stream.statusCode, 200);
+      assert.equal(stream.closed, false);
+      controller.abort();
+      assert.equal(stream.closed, true);
+      assert.equal(stream.res.listenerCount("close"), 0);
+      assert.equal((await state(owner)).status, 403);
+    } finally { await host.cleanup(); }
+  });
+
   it("enforces auth fence, /state, /models, /settings, /theme, /action, /export & invalid JSON", async () => {
     saveSettings(DEFAULT_SETTINGS);
     const host = createHostHarness();
@@ -2627,6 +2650,11 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       await ui.flush();
       const es = ui.eventSources[0];
       es.onopen();
+      const orbSwitch = () => ui.findAll(n => n.props?.["aria-label"] === "显示悬浮球")[0];
+      assert.equal(orbSwitch().props["aria-checked"], "true");
+      await orbSwitch().props.onClick();
+      await ui.flush(2);
+      assert.equal((await host.state()).settings.orbEnabled, false);
       await click("场景与术语");
       const termList = ui.findAll((n) => n.props?.["aria-label"] === "术语列表")[0];
       assert.equal(termList.props.placeholder, "原词 = 译词");
@@ -2645,6 +2673,10 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       await click("采用推荐模型");
       assert.equal((await host.state()).settings.modelMode, "manual");
       await click("会议记录");
+      assert.equal(orbSwitch().props["aria-checked"], "false");
+      await orbSwitch().props.onClick();
+      await ui.flush(2);
+      assert.equal((await host.state()).settings.orbEnabled, true);
       assert.ok(ui.findAll(n => n.props?.["aria-label"] === "腾讯会议入会提醒").length);
       await input("会议正文字号", "19");
       await input("会议窗背景不透明度", "72");
@@ -2732,7 +2764,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
 
   it("explains an old running host and hides controls that need the new backend", async () => {
     const settings = { ...DEFAULT_SETTINGS };
-    delete settings.backgroundEnabled;
+    delete settings.orbEnabled;
     const initial = {
       ok: true, settings, languages: [], catalog: { providers: [], flatModels: [] },
       status: { running: false }, runtime: { liveCaptionsInstalled: true }, history: [], live: null

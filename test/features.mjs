@@ -219,7 +219,7 @@ test("standby has no tray registration, and closing captions keeps detection ali
   assert.equal((await toggle({ target: "bad", enabled: true })).status, 400);
   await toggle({ target: "captions", enabled: true });
   assert.ok((await state()).captionsVisible);
-  assert.deepEqual(Object.keys(JSON.parse(watcher.config)).sort(), ["active", "error", "monitor", "notice", "opacity", "orb", "resume", "size", "theme", "x", "y"]);
+  assert.deepEqual(Object.keys(JSON.parse(watcher.config)).sort(), ["active", "edge", "error", "monitor", "notice", "opacity", "orb", "resume", "size", "theme", "x", "y"]);
   await configure({ meetingAudioSource: "WeMeetApp.exe" });
   assert.match(JSON.parse(watcher.config).notice, /腾讯会议/);
   await configure({ meetingAudioSource: "system" });
@@ -288,9 +288,73 @@ test("standby has no tray registration, and closing captions keeps detection ali
   saveSettings(DEFAULT_SETTINGS);
 });
 
+test("hiding the button keeps prompts independent, skips idle collapse and persists across restarts", async t => {
+  let watcher, overlay;
+  const frames = [];
+  saveSettings({ ...DEFAULT_SETTINGS, translationEnabled: false, speakerRecognition: false });
+  t.mock.method(MeetingWatcher.prototype, "start", async function () { watcher = this; this.status = "ready"; });
+  t.mock.method(NativeOverlayController.prototype, "start", async function () {
+    overlay = this; this.child = { exitCode: null }; this.emit("ready");
+  });
+  t.mock.method(NativeOverlayController.prototype, "stop", async function () { this.child = null; });
+  t.mock.method(NativeOverlayController.prototype, "sendRender", (...args) => frames.push(args[3]));
+  let host = createHostHarness();
+  t.after(() => host.cleanup());
+  const state = async () => (await host.invokeApi("GET", "/state")).data;
+  const configure = async body => assert.equal((await host.invokeApi("POST", "/settings", body)).status, 200);
+  assert.equal((await state()).settings.orbEnabled, true);
+  await configure({ orbEnabled: false });
+  assert.equal(JSON.parse(watcher.config).orb, false);
+  assert.equal((await state()).status.monitoring, true);
+  watcher.onOrb({ type: "orb_open" });
+  await tick();
+  assert.equal(overlay, undefined);
+  await host.cleanup();
+  host = createHostHarness();
+  assert.equal((await state()).status.orbVisible, false);
+  assert.equal(JSON.parse(watcher.config).monitor, true);
+  watcher.accept();
+  await tick();
+  const id = (await state()).meeting.active.id;
+  await configure({ orbEnabled: true });
+  assert.equal((await state()).meeting.paused, false);
+  overlay.emit("pause_meeting", { id });
+  await tick();
+  overlay.emit("collapse");
+  await tick();
+  assert.equal((await state()).status.collapsed, true);
+  await configure({ orbEnabled: false });
+  assert.equal(frames.at(-1).collapsed, false);
+  assert.equal(frames.at(-1).meetingPaused, true);
+  overlay.emit("collapse");
+  await tick();
+  assert.equal((await state()).status.collapsed, false);
+  assert.equal((await state()).meeting.active.id, id);
+  await host.invokeApi("POST", "/meetings", { action: "stop", id });
+  await configure({ meetingPrompts: false });
+  assert.equal(watcher.status, "off");
+  assert.equal((await state()).status.backgroundRunning, false);
+  const opened = await host.invokeApi("POST", "/action", { action: "open-paused" });
+  assert.equal(opened.data.status.captionPaused, true);
+  assert.equal(frames.at(-1).systemAudio, false);
+  overlay.emit("collapse");
+  await tick();
+  assert.equal((await state()).status.captionsVisible, true);
+  await configure({ orbEnabled: true });
+  assert.equal(watcher.status, "ready");
+  assert.equal(JSON.parse(watcher.config).orb, false);
+  overlay.emit("collapse");
+  await tick();
+  assert.equal(JSON.parse(watcher.config).orb, true);
+});
+
 test("floating button size migrates old settings and is bounded independently of opacity and position", () => {
   const base = sanitizeSettings({ orbOpacity: 57, orbX: -320, orbY: 40 });
   assert.equal(base.orbSize, 48);
+  assert.equal(base.orbEnabled, true);
+  assert.equal(base.orbEdge, "");
+  assert.equal(sanitizeSettings({ orbEnabled: "false", orbEdge: "free" }, base).orbEdge, "");
+  assert.equal(sanitizeSettings({ orbEnabled: "false" }, base).orbEnabled, true);
   for (const [input, size] of [[0, 36], [300, 80], [51.75, 52], [null, 48], [NaN, 48], ["70px", 48]]) {
     assert.deepEqual(sanitizeSettings({ orbSize: input }, base), { ...base, orbSize: size });
   }
@@ -319,7 +383,9 @@ test("enabling restores the floating button, never audio, even after legacy auto
   assert.equal(JSON.parse(watcher.config).size, 56);
   assert.equal(loadSettings().orbSize, 56);
   assert.equal(loadSettings().autoStartOnBoot, false);
-  watcher.onOrb({ type: "orb_moved", x: -400, y: 31 });
+  watcher.onOrb({ type: "orb_moved", x: -400, y: 31, edge: "left" });
+  assert.equal(loadSettings().orbEdge, "left");
+  assert.equal(JSON.parse(watcher.config).edge, "left");
   assert.equal(loadSettings().orbX, -400);
   assert.deepEqual([loadSettings().orbY, loadSettings().orbSize, loadSettings().orbOpacity], [31, 56, 64]);
   assert.deepEqual([JSON.parse(watcher.config).x, JSON.parse(watcher.config).y], [-400, 31]);
