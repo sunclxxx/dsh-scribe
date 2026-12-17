@@ -724,11 +724,44 @@ namespace DshCaptions
         private int _lastAppliedAlpha = -1;
         private DateTime _lastSpawnUtc = DateTime.MinValue;
         private Thread _worker;
+        private readonly AutoResetEvent _captionWake = new AutoResetEvent(false);
+        private AutomationElement _watchedCaption;
+        private readonly AutomationPropertyChangedEventHandler _nameChanged;
+
+        public LiveCaptionsBridge()
+        {
+            _nameChanged = delegate { WakeReader(); };
+        }
+
+        private void WakeReader()
+        {
+            // UIA can deliver a final callback after unsubscription.
+            try { _captionWake.Set(); } catch (ObjectDisposedException) { }
+        }
+
+        private void WatchCaption(AutomationElement element)
+        {
+            if (_watchedCaption != null)
+            {
+                try { Automation.RemoveAutomationPropertyChangedEventHandler(_watchedCaption, _nameChanged); }
+                catch { }
+                _watchedCaption = null;
+            }
+            if (element == null) return;
+            try
+            {
+                Automation.AddAutomationPropertyChangedEventHandler(element, TreeScope.Element,
+                    _nameChanged, AutomationElement.NameProperty);
+                _watchedCaption = element;
+            }
+            catch { } // Some Windows builds expose only the polled name.
+        }
 
         public void SetHideSystemWindow(bool hide)
         {
             if (_hideSystemWindow == hide) return;
             _hideSystemWindow = hide;
+            WakeReader();
             if (!hide)
             {
                 _forceRevealOnce = true;
@@ -756,6 +789,8 @@ namespace DshCaptions
             if (Interlocked.Exchange(ref _cleanedUp, 1) != 0) return;
 
             _running = false;
+            WakeReader();
+            if (_worker == null) _captionWake.Dispose();
             try
             {
                 if (_worker != null && _worker.IsAlive)
@@ -1096,6 +1131,18 @@ namespace DshCaptions
 
         private void WorkerLoop()
         {
+            // Register and remove on this same MTA worker. Notifications
+            // only wake it. Read the latest name here to coalesce bursts.
+            try { ReadCaptions(); }
+            finally
+            {
+                WatchCaption(null);
+                _captionWake.Dispose();
+            }
+        }
+
+        private void ReadCaptions()
+        {
             int sessionId;
             using (Process self = Process.GetCurrentProcess()) { sessionId = self.SessionId; }
             DateTime lastLaunchAttempt = DateTime.MinValue;
@@ -1117,6 +1164,7 @@ namespace DshCaptions
                     IntPtr hWnd = Win32.FindWindow("LiveCaptionsDesktopWindow", null);
                     if (hWnd == IntPtr.Zero)
                     {
+                        WatchCaption(null);
                         captionsEl = null;
                         boundHwnd = IntPtr.Zero;
                         lastSentCaption = null;
@@ -1178,7 +1226,7 @@ namespace DshCaptions
                         }
 
                         // Tight 8ms burst polling right after spawning LiveCaptions so we make it alpha=0 + offscreen before first paint
-                        Thread.Sleep(DateTime.UtcNow < spawnBurstUntil ? 8 : 250);
+                        _captionWake.WaitOne(DateTime.UtcNow < spawnBurstUntil ? 8 : 250);
                         continue;
                     }
 
@@ -1192,12 +1240,15 @@ namespace DshCaptions
 
                     if (captionsEl == null || boundHwnd != hWnd)
                     {
+                        WatchCaption(null);
+                        captionsEl = null;
                         boundHwnd = hWnd;
                         AutomationElement root = null;
                         if (Win32.IsWindowVisible(hWnd))
                         {
                             root = AutomationElement.FromHandle(hWnd);
                             captionsEl = FindCaptionsElement(root);
+                            if (captionsEl != null) WatchCaption(captionsEl);
                         }
 
                         if (captionsEl == null)
@@ -1205,7 +1256,7 @@ namespace DshCaptions
                             if (!Win32.IsWindowVisible(hWnd))
                             {
                                 // Keep polling fast until SW_SHOWNOACTIVATE wakes the hidden HWND
-                                Thread.Sleep(DateTime.UtcNow < spawnBurstUntil ? 16 : 200);
+                                _captionWake.WaitOne(DateTime.UtcNow < spawnBurstUntil ? 16 : 200);
                                 continue;
                             }
 
@@ -1250,7 +1301,7 @@ namespace DshCaptions
                                     }
                                 }
                             }
-                            Thread.Sleep(DateTime.UtcNow < spawnBurstUntil ? 16 : 260);
+                            _captionWake.WaitOne(DateTime.UtcNow < spawnBurstUntil ? 16 : 260);
                             continue;
                         }
                     }
@@ -1275,8 +1326,9 @@ namespace DshCaptions
                     }
                     catch (ElementNotAvailableException)
                     {
+                        WatchCaption(null);
                         captionsEl = null;
-                        Thread.Sleep(180);
+                        _captionWake.WaitOne(180);
                         continue;
                     }
 
@@ -1296,6 +1348,7 @@ namespace DshCaptions
                 }
                 catch
                 {
+                    WatchCaption(null);
                     captionsEl = null;
                 }
 
@@ -1308,7 +1361,7 @@ namespace DshCaptions
                 {
                     double silentMs = (DateTime.UtcNow - lastTextChangeUtc).TotalMilliseconds;
                     int sleepMs = silentMs > 15000 ? 650 : (silentMs > 2500 ? 450 : 160);
-                    Thread.Sleep(sleepMs);
+                    _captionWake.WaitOne(sleepMs);
                 }
             }
         }
@@ -2364,6 +2417,7 @@ namespace DshCaptions
         private Label _subtitleBadge;
         private DshFlatButton _btnClose;
         private DshFlatButton _btnRefresh;
+        private DshFlatButton _btnSmartModel;
         private readonly List<DshCardPanel> _cards = new List<DshCardPanel>();
         private readonly List<Label> _mutedLabels = new List<Label>();
         private readonly List<Label> _primaryLabels = new List<Label>();
@@ -2536,6 +2590,11 @@ namespace DshCaptions
                 _btnRefresh.BorderColor = _borderColor;
                 _btnRefresh.FocusColor = _focusColor;
                 _btnRefresh.TextColor = _mutedColor;
+                _btnSmartModel.SurfaceColor = _inputColor;
+                _btnSmartModel.HoverColor = _hoverColor;
+                _btnSmartModel.BorderColor = _borderColor;
+                _btnSmartModel.FocusColor = _focusColor;
+                _btnSmartModel.TextColor = _mutedColor;
             }
             for (int i = 0; i < _cards.Count; i++)
             {
@@ -2855,13 +2914,26 @@ namespace DshCaptions
             cardModel.DividerYs.Add(cy);
             cy += S(9);
 
-            _effortName = MakeLabel("", cp + S(26), cy, ci - S(52), true);
+            _btnSmartModel = MakeButton("智能选模", cp, cy - S(2), S(64), S(21));
+            _btnSmartModel.AccessibleName = "恢复智能选模";
+            _btnSmartModel.Click += delegate
+            {
+                bool pin = _cfg.modelMode != "manual";
+                EmitPatch(new Dictionary<string, object> {
+                    { "modelMode", pin ? "manual" : "auto" },
+                    { "provider", pin ? _catalog.activeProvider : "" },
+                    { "model", pin ? _catalog.activeModel : "" }
+                });
+            };
+            cardModel.Controls.Add(_btnSmartModel);
+            _effortName = MakeLabel("", cp + S(66), cy, ci - S(132), true);
             _effortName.TextAlign = ContentAlignment.MiddleCenter;
             _effortName.Font = _fontSection;
             _effortName.AutoEllipsis = true;
             cardModel.Controls.Add(_effortName);
             _btnRefresh = MakeButton("", cardW - cp - S(24), cy - S(2), S(24), S(21), true, "refresh");
             _btnRefresh.TextColor = _mutedColor;
+            _btnRefresh.AccessibleName = "刷新可用模型";
             _btnRefresh.Click += delegate { if (_onRefreshModels != null) _onRefreshModels(); };
             cardModel.Controls.Add(_btnRefresh);
             cy += S(21);
@@ -2875,33 +2947,17 @@ namespace DshCaptions
                 if (_suppressEvents) return;
                 var it = _cmbModel.SelectedItem as ComboItem;
                 if (it == null) return;
-                var patch = new Dictionary<string, object>();
-                if (it.Value == "__auto__")
-                {
-                    patch["modelMode"] = "auto";
-                    patch["provider"] = "";
-                    patch["model"] = "";
-                    _cfg.modelMode = "auto";
-                    _cfg.provider = "";
-                    _cfg.model = "";
-                }
-                else
-                {
-                    int sep = it.Value.IndexOf(":::", StringComparison.Ordinal);
-                    if (sep > 0)
-                    {
-                        string prov = it.Value.Substring(0, sep);
-                        string mod = it.Value.Substring(sep + 3);
-                        patch["modelMode"] = "manual";
-                        patch["provider"] = prov;
-                        patch["model"] = mod;
-                        _cfg.modelMode = "manual";
-                        _cfg.provider = prov;
-                        _cfg.model = mod;
-                    }
-                }
+                int index = _cmbModel.SelectedIndex;
+                if (index < 0 || index >= _catalog.models.Count) return;
+                ModelEntry selected = _catalog.models[index];
+                if (it.Value != selected.provider + ":::" + selected.id) return;
+                _cfg.modelMode = "manual";
+                _cfg.provider = selected.provider;
+                _cfg.model = selected.id;
                 PopulateEfforts();
-                EmitPatch(patch);
+                EmitPatch(new Dictionary<string, object> {
+                    { "modelMode", "manual" }, { "provider", selected.provider }, { "model", selected.id }
+                });
             };
             cardModel.Controls.Add(_cmbModel);
             cy += S(29);
@@ -3136,7 +3192,7 @@ namespace DshCaptions
                     return;
                 }
             }
-            if (cmb.Items.Count > 0) cmb.SelectedIndex = 0;
+            cmb.SelectedIndex = !exact && cmb.Items.Count > 0 ? 0 : -1;
         }
 
         private void ShowEffort()
@@ -3152,8 +3208,8 @@ namespace DshCaptions
             if (_effort.IsDragging) return;
             string defaultId;
             var options = _catalog.FindEffortsFor(_cfg.modelMode, _cfg.provider, _cfg.model, out defaultId);
-            _cmbModel.CenteredName = _cfg.modelMode == "manual" ? _cfg.model : _catalog.activeModelName;
-            if (String.IsNullOrEmpty(_cmbModel.CenteredName)) _cmbModel.CenteredName = "跟随 DSH 默认模型";
+            _cmbModel.CenteredName = _cfg.modelMode == "manual" ? "" : _catalog.activeModelName;
+            if (String.IsNullOrEmpty(_cmbModel.CenteredName)) _cmbModel.CenteredName = "请选择可用模型";
             foreach (var m in _catalog.models)
                 if (_cfg.modelMode == "manual" && m.provider == _cfg.provider && m.id == _cfg.model)
                     _cmbModel.CenteredName = String.IsNullOrWhiteSpace(m.name) ? m.id : m.name;
@@ -3161,8 +3217,6 @@ namespace DshCaptions
             _efforts.Clear();
             if (options != null && options.Count > 0)
             {
-                _efforts.Add(new ComboItem("auto", "自动"));
-                _efforts.Add(new ComboItem("default", "模型默认"));
                 foreach (var item in options)
                 {
                     string id = item.id.ToLowerInvariant();
@@ -3181,10 +3235,13 @@ namespace DshCaptions
                     _efforts.Add(new ComboItem(item.id, label));
                 }
             }
-            _effort.Visible = _efforts.Count > 0;
-            _effort.Enabled = _cfg.translationEnabled && _efforts.Count > 0;
+            _effort.Visible = _efforts.Count > 1;
+            _effort.Enabled = _cfg.translationEnabled && _efforts.Count > 1;
             _effort.Maximum = Math.Max(1, _efforts.Count - 1);
-            _effort.Value = Math.Max(0, _efforts.FindIndex(x => x.Value.Equals(_cfg.reasoningEffort, StringComparison.OrdinalIgnoreCase)));
+            int selected = _efforts.FindIndex(x => x.Value.Equals(_cfg.reasoningEffort, StringComparison.OrdinalIgnoreCase));
+            if (selected < 0)
+                selected = _efforts.FindIndex(x => x.Value.Equals(_catalog.activeEffectiveEffort, StringComparison.OrdinalIgnoreCase));
+            _effort.Value = Math.Max(0, selected);
             ShowEffort();
         }
 
@@ -3217,7 +3274,7 @@ namespace DshCaptions
             // Populate models only when catalog changed and dropdown is closed
             string modelVal = (_cfg.modelMode == "manual" && !string.IsNullOrEmpty(_cfg.provider) && !string.IsNullOrEmpty(_cfg.model))
                 ? (_cfg.provider + ":::" + _cfg.model)
-                : "__auto__";
+                : (_catalog.activeProvider + ":::" + _catalog.activeModel);
             var mSigSb = new StringBuilder();
             mSigSb.Append(modelVal).Append('|').Append(_catalog.activeModelName);
             for (int i = 0; i < _catalog.models.Count; i++)
@@ -3230,24 +3287,20 @@ namespace DshCaptions
             {
                 _lastModelListSig = mSig;
                 _cmbModel.Items.Clear();
-                string autoLabel = modelVal == "__auto__" && !string.IsNullOrEmpty(_catalog.activeModelName)
-                    ? "自动 (" + _catalog.activeModelName + ")"
-                    : "自动（跟随 DSH）";
-                _cmbModel.Items.Add(new ComboItem("__auto__", autoLabel));
-                bool foundSelection = modelVal == "__auto__";
                 for (int i = 0; i < _catalog.models.Count; i++)
                 {
                     ModelEntry m = _catalog.models[i];
                     string disp = "[" + m.providerName + "] " + m.name;
                     string value = m.provider + ":::" + m.id;
-                    if (value == modelVal) foundSelection = true;
                     _cmbModel.Items.Add(new ComboItem(value, disp));
                 }
-                if (!foundSelection)
-                    _cmbModel.Items.Add(new ComboItem(modelVal, "[" + _cfg.provider + "] " + _cfg.model + "（未列出）"));
             }
             if (!_comboOpen) SelectByValue(_cmbModel, modelVal, true);
-            _cmbModel.Enabled = _cfg.translationEnabled;
+            _cmbModel.Enabled = _cfg.translationEnabled && _catalog.models.Count > 0;
+            bool pinned = _cfg.modelMode == "manual";
+            _btnSmartModel.Text = pinned ? "智能选模" : "固定模型";
+            _btnSmartModel.AccessibleName = pinned ? "恢复智能选模" : "固定当前模型";
+            _btnSmartModel.Enabled = _cfg.translationEnabled && (pinned || !String.IsNullOrEmpty(_catalog.activeModel));
             _cmbModel.Invalidate();
 
             // Populate efforts

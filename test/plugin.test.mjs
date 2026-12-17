@@ -426,7 +426,7 @@ describe("2. lib/segmenter.js — abbreviations, CJK, soft/force splits, reset &
 });
 
 describe("3. lib/translator.js — discovery, routing, caching, cancellation & thinking edge cases", () => {
-  it("streams listed and unlisted routes through the installed DSH LlmRuntime", {
+  it("streams listed routes through the installed DSH LlmRuntime and rejects unlisted IDs", {
     skip: (!cliManifest || !fs.existsSync(cliManifest)) && "DSH CLI not installed; set DSH_CLI_PACKAGE_JSON to its package.json"
   }, async () => {
     const sdk = createRequire(path.resolve(cliManifest));
@@ -456,10 +456,11 @@ describe("3. lib/translator.js — discovery, routing, caching, cancellation & t
       for (const [provider, model] of [["listed", "model-a"], ["unlisted", "custom/v2"]]) {
         const settings = { ...DEFAULT_SETTINGS, modelMode: "manual", provider, model };
         const catalog = await discoverDshModels(app, settings);
-        const result = await translator.translateStream({ sourceText: "Sample caption", settings, catalog });
-        assert.equal(result.text, "本地测试");
+        const task = translator.translateStream({ sourceText: "Sample caption", settings, catalog });
+        if (provider === "listed") assert.equal((await task).text, "本地测试");
+        else await assert.rejects(task, /模型不可用/);
       }
-      assert.deepEqual(dispatched, [["listed", "model-a", "quick"], ["unlisted", "custom/v2", "quick"]]);
+      assert.deepEqual(dispatched, [["listed", "model-a", "quick"]]);
     } finally { await fiber.dispose(); }
   });
 
@@ -485,7 +486,7 @@ describe("3. lib/translator.js — discovery, routing, caching, cancellation & t
     assert.equal(options[1].reasoningEffort, undefined);
     assert.equal(options[1].maxTokens, 192);
   });
-  it("keeps custom routes on empty catalogs and bounds metadata lookups across providers", async () => {
+  it("omits empty providers, rejects stale settings and bounds legacy model lookups", async () => {
     let active = 0, peak = 0;
     const calls = [];
     const { llm } = createMockLlm({
@@ -501,13 +502,14 @@ describe("3. lib/translator.js — discovery, routing, caching, cancellation & t
     });
     const settings = { ...DEFAULT_SETTINGS, modelMode: "manual", provider: "empty", model: "custom/v2" };
     const catalog = await discoverDshModels({ llm }, settings);
-    assert.equal(catalog.flatModels.length, 21);
-    assert.deepEqual(calls[0], ["empty", "custom/v2"]);
+    assert.equal(catalog.flatModels.length, 20);
+    assert.deepEqual(catalog.providers.map(p => p.id), ["many"]);
+    assert.equal(calls.length, 20);
     assert.ok(peak <= 6);
-    assert.equal(resolveTranslationRoute(settings, catalog).effectiveReasoningEffort, "quick");
+    assert.equal(resolveTranslationRoute(settings, catalog), null);
     assert.equal(resolveTranslationRoute(DEFAULT_SETTINGS, catalog).provider, "many");
-    const res = await new DshSubtitleTranslator({ llm }).translateStream({ sourceText: "A sentence", settings, catalog });
-    assert.equal(res.route.model, "custom/v2");
+    assert.equal(resolveTranslationRoute(DEFAULT_SETTINGS, catalog).effectiveReasoningEffort, "quick");
+    await assert.rejects(new DshSubtitleTranslator({ llm }).translateStream({ sourceText: "A sentence", settings, catalog }), /模型不可用/);
   });
 
   it("keys cached translations on the actual context, including all eight selected lines", async () => {
@@ -1092,10 +1094,10 @@ describe("4. lib/index.js — HTTP/SSE routes, theme, serialized queue, models-u
   it("does not delay a manually selected route for an unrelated slow catalog", async (t) => {
     let release;
     const delayed = new Promise((resolve) => { release = resolve; });
-    const host = await startCaptionHarness(t, { modelMode: "manual", provider: "workbuddy", model: "custom/v2" }, {
+    const host = await startCaptionHarness(t, { modelMode: "manual", provider: "workbuddy", model: "available/v2" }, {
       async listModels(p) {
         if (p === "codearts") await delayed;
-        return [];
+        return p === "workbuddy" ? [{ id: "available/v2" }] : [];
       }
     });
     try {
@@ -1103,7 +1105,7 @@ describe("4. lib/index.js — HTTP/SSE routes, theme, serialized queue, models-u
       await new Promise((resolve) => setImmediate(resolve));
       assert.equal(host.recordedCalls.length, 1);
       assert.equal(host.recordedCalls[0].provider, "workbuddy");
-      assert.equal(host.recordedCalls[0].model, "custom/v2");
+      assert.equal(host.recordedCalls[0].model, "available/v2");
     } finally { release(); }
   });
 
@@ -2732,7 +2734,8 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
     const change = (label, value) => control(label).props.onChange({ target: { value } });
     try {
       await ui.flush();
-      change("思考强度", "2");
+      assert.equal(control("思考强度").props.max, 1);
+      change("思考强度", "0");
       change("翻译模型", "local:::example");
       await new Promise(resolve => setTimeout(resolve, 130));
       await ui.flush();
@@ -2740,7 +2743,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       button("会议记录").props.onClick();
       await ui.flush();
       assert.equal(ui.findAll(n => n.props?.className === "dcap-model-effort").length, 1);
-      change("总结思考强度", "3");
+      change("总结思考强度", "1");
       await ui.flush();
       assert.equal(control("总结思考强度").props["aria-valuetext"], "High");
       button("生成会议总结").props.onClick();
@@ -2780,7 +2783,7 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
     } finally { ui.unmount(); }
   });
 
-  it("keeps newer streamed captions during a slow state load and submits custom model IDs from an empty catalog", async () => {
+  it("keeps newer streamed captions during a slow state load and disables an empty model catalog", async () => {
     let resolveState;
     const stateResponse = new Promise((resolve) => { resolveState = resolve; });
     const initial = {
@@ -2806,15 +2809,11 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       await ui.flush();
       assert.match(ui.getText(ui.getTree()), /Newer caption/);
       const select = ui.findAll((n) => n.props?.["aria-label"] === "翻译模型")[0];
-      const option = ui.findAll((n) => n.type === "option" && ui.getText(n) === "输入模型 ID…")[0];
-      select.props.onChange({ target: { value: option.props.value } });
+      assert.equal(select.props.disabled, true);
+      assert.equal(ui.findAll(n => n.props?.["aria-label"] === "模型 ID").length, 0);
+      select.props.onChange({ target: { value: "local:::custom/v2" } });
       await ui.flush();
-      ui.findAll((n) => n.props?.["aria-label"] === "模型 ID")[0].props.onChange({ target: { value: "custom/v2" } });
-      await ui.flush();
-      const form = ui.findAll((n) => n.type === "form" && ui.getText(n).includes("使用模型"))[0];
-      await form.props.onSubmit({ preventDefault() {} });
-      await ui.flush();
-      assert.deepEqual(posted, [{ modelMode: "manual", provider: "local", model: "custom/v2" }]);
+      assert.deepEqual(posted, []);
       es.emit("settings", { settings: { ...initial.settings, translationEnabled: false } });
       await ui.flush();
       assert.equal(ui.findAll((n) => n.type === "button" && ui.getText(n) === "测试翻译")[0].props.disabled, true);
@@ -2974,11 +2973,11 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       assert.equal(orb.props["aria-valuetext"], "48px");
       orb.props.onChange({ target: { value: "60" } });
       const effort = sliderByLabel["思考强度"];
-      assert.equal(effort.props.max, 3);
-      assert.equal(effort.props["aria-valuetext"], "自动");
+      assert.equal(effort.props.max, 1);
+      assert.equal(effort.props["aria-valuetext"], "Off");
       assert.equal(ui.findAll(n => n.props?.className === "dcap-model-effort").length, 1);
       assert.equal(ui.findAll(n => n.type === "select" && n.props["aria-label"] === "思考强度").length, 0);
-      effort.props.onChange({ target: { value: "3" } });
+      effort.props.onChange({ target: { value: "1" } });
       await new Promise(resolve => setTimeout(resolve, 130));
       await ui.flush();
       assert.ok(apiCalls.some(call => call.body?.reasoningEffort === "high"));

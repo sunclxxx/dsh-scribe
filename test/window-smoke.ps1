@@ -364,7 +364,8 @@ try {
     Assert-WindowCondition ($form.Visible -and $panel.IsDisposed) 'Caption restoration failed'
     $catalog=[Activator]::CreateInstance($asm.GetType('DshCaptions.CatalogState'),$true)
     $catalog.activeModelName='Model'
-    foreach($choice in 'low','medium','high','max'){
+    $catalog.activeEffectiveEffort='medium'
+    foreach($choice in 'auto','low','medium','high','max','default'){
         $opt=[Activator]::CreateInstance($asm.GetType('DshCaptions.EffortOption'),$true)
         $opt.id=$choice
         $opt.name=$choice
@@ -400,10 +401,10 @@ try {
             }
             $effortTrack = $quick.GetType().GetField('_effort',$private).GetValue($quick)
             $effortTitle = $quick.GetType().GetField('_effortName',$private).GetValue($quick)
-            Assert-WindowCondition ($effortTrack.Maximum -eq 5 -and $effortTrack.Enabled) 'Native effort steps missing'
+            Assert-WindowCondition ($effortTrack.Maximum -eq 3 -and $effortTrack.Enabled -and $effortTitle.Text -eq 'Medium') 'Native effort steps missing'
             $key = [Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::End)
             $effortTrack.GetType().GetMethod('OnKeyDown',$private).Invoke($effortTrack,@($key))
-            Assert-WindowCondition ($effortTrack.Value -eq 5 -and $effortTitle.Text -eq 'Max') 'Native effort label mismatch'
+            Assert-WindowCondition ($effortTrack.Value -eq 3 -and $effortTitle.Text -eq 'Max') 'Native effort label mismatch'
             $quick.Close()
             $hover.SetValue($form,$true)
             $render.Invoke($form,@($true))

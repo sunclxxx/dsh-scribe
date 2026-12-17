@@ -232,6 +232,8 @@ namespace DshCaptions
             {
                 Console.Error.WriteLine("ready");
                 var timer = Stopwatch.StartNew();
+                var gap = new Stopwatch();
+                var drain = new byte[12800]; // 400 ms at 16 kHz, including a partial block
                 while (!Quit.WaitOne(15) && !app.HasExited)
                 {
                     if (timer.ElapsedMilliseconds >= 1400)
@@ -242,6 +244,14 @@ namespace DshCaptions
                     }
                     uint frames, flags;
                     capture.GetNextPacketSize(out frames);
+                    // Some renderers stop producing packets as soon as playback
+                    // pauses. Give the offline decoder one end-of-speech boundary
+                    // without streaming synthetic silence throughout the pause.
+                    if (frames == 0 && gap.IsRunning && gap.ElapsedMilliseconds >= 350)
+                    {
+                        output.Write(drain, 0, drain.Length);
+                        gap.Reset();
+                    }
                     while (frames > 0 && !Quit.WaitOne(0))
                     {
                         IntPtr data;
@@ -254,7 +264,11 @@ namespace DshCaptions
                             else Marshal.Copy(data, bytes, 0, n);
                         }
                         finally { capture.ReleaseBuffer(frames); }
-                        if (n != 0) output.Write(bytes, 0, n);
+                        if (n != 0)
+                        {
+                            output.Write(bytes, 0, n);
+                            gap.Restart();
+                        }
                         capture.GetNextPacketSize(out frames);
                     }
                 }

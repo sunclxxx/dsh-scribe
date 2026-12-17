@@ -1,7 +1,7 @@
 {
   "name": "dsh-scribe",
   "displayName": "听译助手 · DSH Scribe",
-  "version": "0.8.2",
+  "version": "0.9.0",
   "description": "听译助手 · Live captions, bilingual translation, speaker-aware meeting notes and AI summaries for DeepSeek Harness on Windows.",
   "author": "sunclxxx",
   "license": "MIT",
@@ -62,8 +62,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node --test test/plugin.test.mjs test/features.mjs",
+    "test": "node --test test/plugin.test.mjs test/features.mjs test/latency.mjs",
     "benchmark": "node test/benchmark.mjs",
+    "benchmark:speech": "node test/benchmark-speech.mjs",
     "build": "node bin/dsh-scribe.js build"
   }
 }

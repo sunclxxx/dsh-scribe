@@ -7,6 +7,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { startCaptionHarness } from "./host-harness.mjs";
+import { NativeOverlayController } from "../lib/runtime-builder.js";
+import { AppAudio } from "../lib/app-audio.js";
 
 const tempHome = fs.mkdtempSync(path.join(os.tmpdir(), "dsh-captions-benchmark-"));
 const previousHome = process.env.DSH_HOME;
@@ -60,6 +62,53 @@ for (const [mode, settings, input, expected] of [
       return;
     }
     assert.fail("Replay did not finish within 9 seconds");
+  });
+}
+
+// Replay fixed decoder events, independent of Windows audio devices and
+// installed ASR models. Time the first frame handed to the native bridge.
+for (const mode of ["app-final-only", "app-preview", "app-same-language"]) {
+  test(mode, { timeout: 5000 }, async t => {
+    let audio, start, visible, calls = 0;
+    t.mock.method(AppAudio.prototype, "start", function () { audio = this; this.status = "ready"; });
+    t.mock.method(NativeOverlayController.prototype, "sendRender", items => {
+      if (items.at(-1)?.translatedText) visible ??= Date.now() - start;
+    });
+    const local = mode === "app-same-language";
+    const host = await startCaptionHarness(t, {
+      captionAudioSource: "msedge", prioritizeLive: true, displayMode: "translation-only",
+      translateLiveDraft: mode !== "app-final-only"
+    }, {
+      async prepareCall(config) {
+        return { config, async *stream({ signal }) {
+          calls++;
+          await delay(120, undefined, { signal });
+          yield { type: "text-delta", text: "你" };
+          await delay(80, undefined, { signal });
+          yield { type: "text-delta", text: "好。" };
+          yield { type: "finish", reason: { kind: "stop" } };
+        } };
+      }
+    });
+    await host.state();
+    start = Date.now();
+    const phrase = { text: local ? "你好。" : "Hello.", language: local ? "zh-CN" : "en" };
+    await delay(700);
+    audio.acceptPhrase({ ...phrase, duration: 700, final: false });
+    await delay(900);
+    assert.equal(visible == null, mode === "app-final-only");
+    audio.acceptPhrase({ ...phrase, duration: 1600, final: true });
+    for (let i = 0; i < 150; i++) {
+      await delay(10);
+      const row = (await host.state()).history[0];
+      if (row?.pending) continue;
+      assert.equal(calls, local ? 0 : 1);
+      assert.equal(row.translatedText, "你好。");
+      assert.ok(Number.isFinite(visible));
+      results.push({ mode, calls, latestFirstTextMs: visible, latestQueueMs: row.queueWaitMs, allFinalMs: Date.now() - start });
+      return;
+    }
+    assert.fail("Application replay did not complete");
   });
 }
 
