@@ -64,7 +64,7 @@ describe("1. lib/defaults.js — sanitization, export, persistence", () => {
       overlayY: -120
     });
     assert.equal(cleaned.fontSize, 42);
-    assert.equal(cleaned.opacity, 20);
+    assert.equal(cleaned.opacity, 5);
     assert.equal(cleaned.overlayWidth, 1600);
     assert.equal(cleaned.secondaryFontScale, 0.75);
     assert.equal(cleaned.reasoningEffort, "xhigh");
@@ -83,7 +83,7 @@ describe("1. lib/defaults.js — sanitization, export, persistence", () => {
       overlayY: 20000
     });
     assert.equal(minBounds.fontSize, 13);
-    assert.equal(minBounds.opacity, 98);
+    assert.equal(minBounds.opacity, 100);
     assert.equal(minBounds.overlayWidth, 420);
     assert.equal(minBounds.secondaryFontScale, 0.55);
     assert.equal(minBounds.overlayX, -20000);
@@ -1986,17 +1986,32 @@ try {
     ], { windowsHide: true, timeout: 15000, env: { ...process.env, DSH_CAPTIONS_TEST_EXE: exePath } });
   });
 
-  it("checks meeting prompt debounce, panel bounds, hover stability, frame reuse and bottom anchor", {
-    skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe"
-  }, async () => {
+  async function runWindowScript(name) {
     const { exePath } = await ensureOverlayExecutable();
-    const script = fileURLToPath(new URL("./window-smoke.ps1", import.meta.url));
+    const script = fileURLToPath(new URL(name, import.meta.url));
     const { stdout } = await promisify(execFile)("powershell.exe", [
       "-STA", "-NoProfile", "-NonInteractive", "-Command",
       "& ([scriptblock]::Create([IO.File]::ReadAllText($env:DSH_CAPTIONS_TEST_SCRIPT)))"
-    ], { windowsHide: true, timeout: 15000, env: { ...process.env, DSH_CAPTIONS_TEST_EXE: exePath, DSH_CAPTIONS_TEST_SCRIPT: script } });
+    ], { windowsHide: true, timeout: 20000, env: { ...process.env, DSH_CAPTIONS_TEST_EXE: exePath, DSH_CAPTIONS_TEST_SCRIPT: script } });
+    return stdout;
+  }
+
+  it("centers native Chinese and English single lines across fonts, sizes and outline settings", {
+    skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe"
+  }, async () => {
+    assert.match(await runWindowScript("./caption-render.ps1"), /Centered 100 lines/);
+  });
+
+  it("checks meeting prompt debounce, panel bounds, hover stability, frame reuse and bottom anchor", {
+    skip: !HAS_WINDOWS_CSC && "Requires Windows with 64-bit .NET csc.exe"
+  }, async () => {
+    const stdout = await runWindowScript("./window-smoke.ps1");
     assert.match(stdout, /Inset \d+\. Meeting/);
     assert.match(stdout, /request_start_meeting/);
+    const styles = stdout.split(/\r?\n/).filter(line => line.startsWith('{"type":"patch_settings"'))
+      .map(line => JSON.parse(line).patch).filter(patch => Object.hasOwn(patch, "outlineWidth"));
+    assert.deepEqual(styles.map(style => style.outlineWidth), [1.5, 2, 2.5, 0]);
+    assert.deepEqual(styles[0], { fontColor: "#FFFFFF", outlineColor: "#000000", outlineWidth: 1.5 });
     assert.match(stdout, /pause_captions/);
     assert.equal(stdout.match(/"type":"meeting_accept"/g)?.length, 1);
     assert.equal(stdout.match(/"type":"orb_moved"/g)?.length, 4, "One position update per drop");
@@ -2681,13 +2696,19 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       assert.equal((await host.state()).settings.orbEnabled, true);
       assert.ok(ui.findAll(n => n.props?.["aria-label"] === "腾讯会议入会提醒").length);
       await input("会议正文字号", "19");
-      await input("会议窗背景不透明度", "72");
+      await input("会议窗背景不透明度", "0");
+      await input("会议文字颜色", "#abc123");
+      await input("会议描边颜色", "#120042");
+      await input("会议描边粗细", "2.5");
       await input("会议主题", "light");
       await new Promise(resolve => setTimeout(resolve, 350));
       await ui.flush(2);
       const appearance = (await host.state()).settings;
       assert.equal(appearance.meetingFontSize, 19);
-      assert.equal(appearance.meetingOpacity, 72);
+      assert.equal(appearance.meetingOpacity, 0);
+      assert.deepEqual([appearance.meetingFontColor, appearance.meetingOutlineColor, appearance.meetingOutlineWidth],
+        ["#ABC123", "#120042", 2.5]);
+      assert.deepEqual([appearance.fontColor, appearance.outlineWidth], ["", 0]);
       assert.equal(appearance.meetingTheme, "light");
       await input("会议名称", "Project call");
       await click("开始记录");
@@ -2987,13 +3008,32 @@ describe("6. lib/client.js — DSH frontend React UI, SSE sync, rollback, export
       assert.equal(sliderByLabel["副字幕字号比例"].props.min, 55);
       assert.equal(sliderByLabel["副字幕字号比例"].props.max, 100);
       assert.equal(sliderByLabel["副字幕字号比例"].props.value, 74);
-      assert.equal(sliderByLabel["背景不透明度"].props.min, 20);
-      assert.equal(sliderByLabel["背景不透明度"].props.max, 98);
+      assert.equal(sliderByLabel["背景不透明度"].props.min, 0);
+      assert.equal(sliderByLabel["背景不透明度"].props.max, 100);
+      const stroke = sliderByLabel["字幕描边粗细"].props;
+      assert.deepEqual([stroke.min, stroke.max, stroke.step, stroke.value], [0, 4, 0.5, 0]);
       assert.equal(sliderByLabel["悬浮窗宽度"].props.min, 420);
       assert.equal(sliderByLabel["悬浮窗宽度"].props.max, 1600);
 
       // 4) Export buttons disabled when empty, then enabled via SSE entry + .TXT export + per-item copy + clipboard fallback
       const findBtn = (txt) => ui.findAll((n) => n.type === "button" && ui.getText(n) === txt)[0];
+      findBtn("白字黑边").props.onClick();
+      sliderByLabel["背景不透明度"].props.onChange({ target: { value: "0" } });
+      await new Promise(resolve => setTimeout(resolve, 130));
+      await ui.flush();
+      assert.deepEqual(apiCalls.filter(call => call.body?.fontColor).at(-1).body,
+        { fontColor: "#FFFFFF", outlineColor: "#000000", outlineWidth: 1.5, opacity: 0 });
+      assert.equal(findBtn("白字黑边").props["aria-pressed"], true);
+      findBtn("跟随主题").props.onClick();
+      await ui.flush();
+      const customColor = (label, value) => ui.findAll(n => n.props?.["aria-label"] === label)[0]
+        .props.onChange({ target: { value } });
+      customColor("字幕文字颜色", "#cafe01");
+      customColor("字幕描边颜色", "#2010ab");
+      await new Promise(resolve => setTimeout(resolve, 130));
+      await ui.flush();
+      assert.deepEqual(apiCalls.filter(call => call.body?.fontColor).at(-1).body,
+        { fontColor: "#CAFE01", outlineColor: "#2010AB", outlineWidth: 1.5 });
       assert.equal(findBtn("导出 .SRT").props.disabled, true);
       assert.equal(findBtn("导出 .MD").props.disabled, true);
       assert.equal(findBtn("导出 .TXT").props.disabled, true);

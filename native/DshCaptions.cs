@@ -522,6 +522,9 @@ namespace DshCaptions
         public string overlayTheme = "dsh";
         public string fontFamily = "auto";
         public bool fontBold, meetingFontBold, meetingSpeakerBold = true;
+        public Color fontColor = Color.Empty, outlineColor = Color.Black;
+        public Color meetingFontColor = Color.Empty, meetingOutlineColor = Color.Black;
+        public float outlineWidth, meetingOutlineWidth;
         public bool orbEnabled = true, backgroundEnabled = true;
         public string dshThemeMode = "system";
         public int fontSize = 21;
@@ -566,7 +569,7 @@ namespace DshCaptions
             if (d.TryGetValue("dshThemeMode", out v) && v is string) dshThemeMode = (string)v;
             int iv;
             if (d.TryGetValue("fontSize", out v) && TryInt(v, out iv)) fontSize = Clamp(iv, 13, 42);
-            if (d.TryGetValue("opacity", out v) && TryInt(v, out iv)) opacity = Clamp(iv, 20, 98);
+            if (d.TryGetValue("opacity", out v) && TryInt(v, out iv)) opacity = Clamp(iv, 0, 100);
             if (d.TryGetValue("overlayWidth", out v) && TryInt(v, out iv)) overlayWidth = Clamp(iv, 420, 1600);
             if (d.TryGetValue("maxLines", out v) && TryInt(v, out iv)) maxLines = Clamp(iv, 1, 4);
             if (d.TryGetValue("overlayX", out v) && TryInt(v, out iv)) overlayX = iv;
@@ -575,12 +578,18 @@ namespace DshCaptions
             if (d.TryGetValue("meetingHeight", out v) && TryInt(v, out iv)) meetingHeight = Clamp(iv, 220, 960);
             if (d.TryGetValue("meetingX", out v) && TryInt(v, out iv)) meetingX = Clamp(iv, -20000, 20000);
             if (d.TryGetValue("meetingY", out v) && TryInt(v, out iv)) meetingY = Clamp(iv, -20000, 20000);
-            if (d.TryGetValue("meetingOpacity", out v) && TryInt(v, out iv)) meetingOpacity = Clamp(iv, 20, 100);
+            if (d.TryGetValue("meetingOpacity", out v) && TryInt(v, out iv)) meetingOpacity = Clamp(iv, 0, 100);
             if (d.TryGetValue("meetingFontSize", out v) && TryInt(v, out iv)) meetingFontSize = Clamp(iv, 12, 32);
             if (d.TryGetValue("meetingFontFamily", out v) && v is string) meetingFontFamily = (string)v;
             if (d.TryGetValue("meetingTheme", out v) && v is string) meetingTheme = (string)v;
             if (d.TryGetValue("meetingDisplayMode", out v) && v is string) meetingDisplayMode = (string)v;
             double dv;
+            if (d.TryGetValue("fontColor", out v)) fontColor = SubtitleText.ParseColor(v, fontColor, true);
+            if (d.TryGetValue("outlineColor", out v)) outlineColor = SubtitleText.ParseColor(v, outlineColor, false);
+            if (d.TryGetValue("meetingFontColor", out v)) meetingFontColor = SubtitleText.ParseColor(v, meetingFontColor, true);
+            if (d.TryGetValue("meetingOutlineColor", out v)) meetingOutlineColor = SubtitleText.ParseColor(v, meetingOutlineColor, false);
+            if (d.TryGetValue("outlineWidth", out v) && TryDouble(v, out dv)) outlineWidth = SubtitleText.Width(dv);
+            if (d.TryGetValue("meetingOutlineWidth", out v) && TryDouble(v, out dv)) meetingOutlineWidth = SubtitleText.Width(dv);
             if (d.TryGetValue("secondaryFontScale", out v) && TryDouble(v, out dv))
             {
                 if (dv >= 0.55 && dv <= 1.0) secondaryFontScale = dv;
@@ -1406,14 +1415,19 @@ namespace DshCaptions
             Track = Gray(dark ? 82 : 195);
         }
 
-        public void Panel(Graphics g, RectangleF rect, float dpi, int opacity, bool cinema)
+        public void Panel(Graphics g, RectangleF rect, float dpi, int opacity, bool cinema, bool replaceShadow = false)
         {
-            int alpha = Math.Max(51, Math.Min(255, (int)Math.Round(opacity * 255.0 / 100)));
+            if (opacity <= 0) return;
+            int alpha = Math.Min(255, (int)Math.Round(opacity * 255.0 / 100));
+            int edgeAlpha = (int)Math.Round((Dark ? 49 : 37) * Math.Min(1, opacity / 60f));
             using (var path = UiDraw.CreateRounded(rect, 12 * dpi))
             using (var fill = new SolidBrush(Color.FromArgb(alpha, cinema ? Gray(15) : Surface)))
-            using (var rim = new Pen(Color.FromArgb(Dark ? 49 : 37, Ink), Math.Max(1f, dpi)))
+            using (var rim = new Pen(Color.FromArgb(edgeAlpha, Ink), Math.Max(1f, dpi)))
             {
+                var mode = g.CompositingMode;
+                if (replaceShadow) g.CompositingMode = CompositingMode.SourceCopy;
                 g.FillPath(fill, path);
+                if (replaceShadow) g.CompositingMode = mode;
                 g.DrawPath(rim, path);
             }
         }
@@ -1428,6 +1442,79 @@ namespace DshCaptions
                 g.FillPath(bg, shape);
                 g.DrawString(caption, font, text, rect, format);
             }
+        }
+    }
+
+    // Draw the stroke behind the glyph so even a wide border leaves the
+    // interior intact. The same layout, wrapping and font apply to both layers.
+    internal static class SubtitleText
+    {
+        public static Color ParseColor(object value, Color fallback, bool allowTheme)
+        {
+            string hex = value as string;
+            if (allowTheme && hex == "") return Color.Empty;
+            int rgb;
+            if (hex == null || hex.Length != 7 || hex[0] != '#' ||
+                !Int32.TryParse(hex.Substring(1), System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture, out rgb)) return fallback;
+            return Color.FromArgb(255, Color.FromArgb(rgb));
+        }
+
+        public static string Hex(Color color)
+        {
+            return color.IsEmpty ? "" : "#" + (color.ToArgb() & 0xFFFFFF).ToString("X6");
+        }
+
+        public static float Width(double px)
+        {
+            return Double.IsNaN(px) || Double.IsInfinity(px) ? 0 :
+                (float)(Math.Floor(Math.Min(4, Math.Max(0, px)) * 2 + 0.5) / 2);
+        }
+
+        public static void Grip(Graphics g, ScribeTheme theme, float x, float center, float dpi, float width)
+        {
+            var handle = new RectangleF(x, center - 12 * dpi, width * dpi, 24 * dpi);
+            theme.Panel(g, handle, dpi, 94, false);
+            using (var pen = new Pen(theme.Secondary, Math.Max(1, dpi)))
+                g.DrawLine(pen, x + handle.Width / 2, center - 5 * dpi, x + handle.Width / 2, center + 5 * dpi);
+        }
+
+        public static void Draw(Graphics g, string text, Font font, Brush brush, RectangleF rect,
+            StringFormat format, Color outline, float width, bool centerInk = false)
+        {
+            if (width > 0 || centerInk)
+            {
+                using (var path = new GraphicsPath(FillMode.Winding))
+                {
+                    try
+                    {
+                        path.AddString(text, font.FontFamily, (int)font.Style, font.Size, rect, format);
+                    }
+                    catch (ArgumentException) { } // A fallback font may not provide an outline.
+                    catch (ExternalException) { }
+                    if (path.PointCount > 0)
+                    {
+                        // A font's em box can leave very different amounts of
+                        // empty space above and below a single visible line.
+                        if (centerInk)
+                        {
+                            RectangleF ink = path.GetBounds();
+                            float dy = (rect.Top + rect.Bottom - ink.Top - ink.Bottom) * 0.5f;
+                            using (var adjust = new Matrix())
+                            {
+                                adjust.Translate(0, dy);
+                                path.Transform(adjust);
+                            }
+                        }
+                        if (width > 0)
+                            using (var pen = new Pen(outline, 2f * width) { LineJoin = LineJoin.Round })
+                                g.DrawPath(pen, path);
+                        g.FillPath(brush, path);
+                        return;
+                    }
+                }
+            }
+            g.DrawString(text, font, brush, rect, format);
         }
     }
 
@@ -2138,6 +2225,7 @@ namespace DshCaptions
         public Color FocusColor = ScribeTheme.Gray(161);
         public Color TextColor = ScribeTheme.Gray(244);
         public bool DrawBorder = true;
+        public Color Swatch = Color.Empty;
         public string VectorIcon = ""; // "", "refresh", "close"
         public float DpiScale = 1.0f;
 
@@ -2209,7 +2297,16 @@ namespace DshCaptions
                 using (var fg = new SolidBrush(TextColor))
                 using (var sf = new StringFormat(StringFormat.GenericTypographic) { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
                 {
-                    g.DrawString(Text ?? "", Font, fg, new RectangleF(0, 0, Width, Height), sf);
+                    float inset = 0;
+                    if (!Swatch.IsEmpty)
+                    {
+                        float size = 13 * DpiScale;
+                        var chip = new RectangleF(9 * DpiScale, (Height - size) / 2, size, size);
+                        using (var color = new SolidBrush(Swatch)) g.FillEllipse(color, chip);
+                        using (var rim = new Pen(Color.FromArgb(108, 128, 128, 128), DpiScale)) g.DrawEllipse(rim, chip);
+                        inset = chip.Right + 2 * DpiScale;
+                    }
+                    g.DrawString(Text ?? "", Font, fg, new RectangleF(inset, 0, Width - inset, Height), sf);
                 }
             }
         }
@@ -2444,6 +2541,13 @@ namespace DshCaptions
         private DshDarkComboBox _cmbMaxLines;
         private DshSlider _trkFont;
         private Label _lblFontVal;
+        private static readonly string[,] _textStyles = {
+            { "跟随主题", "", "#000000" }, { "白字黑边", "#FFFFFF", "#000000" }, { "黑字白边", "#000000", "#FFFFFF" }
+        };
+        private readonly DshFlatButton[] _presets = new DshFlatButton[_textStyles.GetLength(0)];
+        private DshFlatButton _fillButton, _edgeButton;
+        private DshSlider _trkOutline;
+        private Label _lblOutlineVal;
         private DshSlider _trkOpacity;
         private Label _lblOpacityVal;
         private DshSlider _trkWidth;
@@ -2670,6 +2774,7 @@ namespace DshCaptions
         private readonly DshFlatButton[] _tabs = new DshFlatButton[3];
         private int _activeTab;
         private int _maxHeight;
+        public int TallestHeight { get; private set; }
 
         private void PaintTabs()
         {
@@ -2848,6 +2953,60 @@ namespace DshCaptions
             var copy = new Dictionary<string, object>(_pendingSliderPatch);
             _pendingSliderPatch.Clear();
             EmitPatch(copy);
+        }
+
+        private void ChooseColor(bool text)
+        {
+            var button = text ? _fillButton : _edgeButton;
+            using (var dialog = new ColorDialog { Color = button.Swatch, AnyColor = true, FullOpen = true })
+            {
+                _comboOpen = true; // Keep the popup alive while the system picker owns focus.
+                try
+                {
+                    if (dialog.ShowDialog(this) != DialogResult.OK || IsDisposed) return;
+                    var patch = new Dictionary<string, object>();
+                    patch[text ? "fontColor" : "outlineColor"] = SubtitleText.Hex(dialog.Color);
+                    if (!text && _trkOutline.Value == 0) patch["outlineWidth"] = 1.5;
+                    ApplyTextStyle(patch);
+                }
+                finally
+                {
+                    _comboOpen = false;
+                    if (!button.IsDisposed) button.Focus();
+                }
+            }
+        }
+
+        private void ApplyTextStyle(Dictionary<string, object> patch)
+        {
+            FlushPendingSliderPatch();
+            _cfg.ApplyDict(patch);
+            SyncFromState(_cfg, _catalog);
+            EmitPatch(patch);
+        }
+
+        private void PaintTextStyle()
+        {
+            var theme = ScribeTheme.For(_dark);
+            _fillButton.Swatch = _cfg.fontColor.IsEmpty ? theme.Ink : _cfg.fontColor;
+            _edgeButton.Swatch = _cfg.outlineColor;
+            string font = SubtitleText.Hex(_cfg.fontColor), edge = SubtitleText.Hex(_cfg.outlineColor);
+            _fillButton.Text = "文字  " + (font == "" ? "跟随主题" : font);
+            _edgeButton.Text = "描边  " + edge;
+            _fillButton.Invalidate();
+            _edgeButton.Invalidate();
+            for (int i = 0; i < _presets.Length; i++)
+            {
+                var b = _presets[i];
+                bool selected = font == _textStyles[i, 1] && _trkOutline.Value == (i == 0 ? 0 : 3)
+                    && (i == 0 || edge == _textStyles[i, 2]);
+                b.SurfaceColor = selected ? theme.Accent : _inputColor;
+                b.TextColor = selected ? theme.OnAccent : _fgColor;
+                b.HoverColor = selected ? theme.AccentHover : _hoverColor;
+                b.BorderColor = selected ? theme.Accent : _borderColor;
+                b.FocusColor = selected ? theme.Muted : _focusColor;
+                b.Invalidate();
+            }
         }
 
         private void BuildUi(Rectangle screenWorkingArea)
@@ -3091,6 +3250,51 @@ namespace DshCaptions
             int valW = S(46);
             int sldW = ci - lblW - valW - S(8);
 
+            int presetW = (ci - 2 * S(6)) / 3;
+            for (int i = 0; i < _presets.Length; i++)
+            {
+                int n = i;
+                var b = MakeButton(_textStyles[n, 0], cp + n * (presetW + S(6)), cy, presetW, S(28));
+                b.Click += delegate
+                {
+                    ApplyTextStyle(new Dictionary<string, object> {
+                        { "fontColor", _textStyles[n, 1] }, { "outlineColor", _textStyles[n, 2] },
+                        { "outlineWidth", n == 0 ? 0 : 1.5 }
+                    });
+                };
+                _presets[n] = b;
+                cardStyle.Controls.Add(b);
+            }
+            cy += S(34);
+            _fillButton = MakeButton("", cp, cy, half, S(28));
+            _edgeButton = MakeButton("", cp + half + S(8), cy, half, S(28));
+            _fillButton.AccessibleName = "字幕文字颜色";
+            _edgeButton.AccessibleName = "字幕描边颜色";
+            _fillButton.Click += delegate { ChooseColor(true); };
+            _edgeButton.Click += delegate { ChooseColor(false); };
+            cardStyle.Controls.Add(_fillButton);
+            cardStyle.Controls.Add(_edgeButton);
+            cy += S(34);
+
+            cardStyle.Controls.Add(MakeLabel("描边粗细", cp, cy + S(2), lblW, true));
+            _trkOutline = MakeSlider(cp + lblW + S(4), cy, sldW, 0, 8, 1);
+            _trkOutline.AccessibleName = "字幕描边粗细";
+            _lblOutlineVal = MakeLabel("0px", cardW - cp - valW, cy + S(2), valW, false);
+            _lblOutlineVal.TextAlign = ContentAlignment.MiddleRight;
+            _trkOutline.ValueChanged += delegate
+            {
+                double px = _trkOutline.Value / 2.0;
+                _lblOutlineVal.Text = px.ToString("0.#") + "px";
+                if (_suppressEvents) return;
+                _cfg.outlineWidth = (float)px;
+                PaintTextStyle();
+                QueueSliderPatch("outlineWidth", px);
+            };
+            _trkOutline.ValueCommitted += delegate { FlushPendingSliderPatch(); };
+            cardStyle.Controls.Add(_trkOutline);
+            cardStyle.Controls.Add(_lblOutlineVal);
+            cy += S(28);
+
             cardStyle.Controls.Add(MakeLabel("主字号", cp, cy + S(2), lblW, true));
             _trkFont = MakeSlider(cp + lblW + S(4), cy, sldW, 13, 42, 1);
             _lblFontVal = MakeLabel("21px", cardW - cp - valW, cy + S(2), valW, false);
@@ -3106,7 +3310,8 @@ namespace DshCaptions
             cy += S(28);
 
             cardStyle.Controls.Add(MakeLabel("背景不透明度", cp, cy + S(2), lblW, true));
-            _trkOpacity = MakeSlider(cp + lblW + S(4), cy, sldW, 20, 98, 1);
+            _trkOpacity = MakeSlider(cp + lblW + S(4), cy, sldW, 0, 100, 1);
+            _trkOpacity.AccessibleName = "背景不透明度";
             _lblOpacityVal = MakeLabel("84%", cardW - cp - valW, cy + S(2), valW, false);
             _lblOpacityVal.TextAlign = ContentAlignment.MiddleRight;
             _trkOpacity.ValueChanged += delegate
@@ -3165,7 +3370,10 @@ namespace DshCaptions
             cardWin.Height = cy;
             Controls.Add(cardWin);
             _maxHeight = Math.Max(S(120), screenWorkingArea.Height - S(24));
-            if (cardModel.Bottom + S(12) > _maxHeight) Width += SystemInformation.VerticalScrollBarWidth + S(2);
+            int tallest = 0;
+            foreach (var card in _cards) tallest = Math.Max(tallest, card.Bottom + S(12));
+            TallestHeight = Math.Min(tallest, _maxHeight);
+            if (tallest > _maxHeight) Width += SystemInformation.VerticalScrollBarWidth + S(2);
             SelectTab(0);
         }
 
@@ -3263,6 +3471,9 @@ namespace DshCaptions
             }
 
             _chkBold.Checked = _cfg.fontBold;
+            if (!_trkOutline.IsDragging) _trkOutline.Value = (int)(_cfg.outlineWidth * 2);
+            _lblOutlineVal.Text = (_trkOutline.Value / 2.0).ToString("0.#") + "px";
+            PaintTextStyle();
             _chkTranslate.Checked = _cfg.translationEnabled;
             _chkDraft.Checked = _cfg.translateLiveDraft;
             _chkDraft.Enabled = _cfg.translationEnabled;
@@ -3603,7 +3814,7 @@ namespace DshCaptions
         private QuickSettingsPopup _popup;
         private UnlockPillForm _unlockPill;
         private int _popupClosedTick = 0;
-        private System.Windows.Forms.Timer _lockPollTimer;
+        private System.Windows.Forms.Timer _pointerPollTimer;
         private System.Windows.Forms.Timer _hoverLeaveTimer;
 
         private int _anchorBottomY = int.MinValue;
@@ -3707,18 +3918,18 @@ namespace DshCaptions
                 if (_dragging || _resizeEdge != 0 || IsDisposed || !IsHandleCreated) return;
                 if (_popup != null && !_popup.IsDisposed) return;
                 Point local = PointToClient(Cursor.Position);
-                if (ClientRectangle.Contains(local)) return;
+                if (_cfg.opacity == 0 ? IsCursorInCardZone(5f) : ClientRectangle.Contains(local)) return;
                 bool changed = false;
                 if (_hovered) { _hovered = false; changed = true; }
                 if (_hoverBtnId != null) { _hoverBtnId = null; changed = true; }
                 if (changed) ScheduleFrame();
             };
 
-            // Lightweight timer ONLY active while clickThrough==true so hovering card reveals the unlock pill
-            // and hovering the pill itself cleanly toggles click-through off for instant 1-click unlock.
-            _lockPollTimer = new System.Windows.Forms.Timer();
-            _lockPollTimer.Interval = 90;
-            _lockPollTimer.Tick += OnLockCornerPoll;
+            // A layered window receives no pointer messages over alpha-zero
+            // pixels. Share the lock hover timer instead of adding a hit layer.
+            _pointerPollTimer = new System.Windows.Forms.Timer();
+            _pointerPollTimer.Interval = 90;
+            _pointerPollTimer.Tick += OnPointerPoll;
         }
 
         private bool TryGetLocalCursorPhysical(out float lx, out float ly)
@@ -3768,15 +3979,18 @@ namespace DshCaptions
         {
             if (disposing)
             {
+                // Closing a modeless popup flushes its last edit and clears
+                // _popup from FormClosed. Keep the timers alive until then.
+                _stayHidden = true;
+                if (_popup != null && !_popup.IsDisposed) _popup.Close();
                 _idle.Dispose();
                 _frameTimer.Dispose();
                 _shrinkTimer.Dispose();
                 if (_surface != null) { _surface.Dispose(); _surface = null; }
                 if (_meeting != null) { _meeting.Dispose(); _meeting = null; }
                 if (_hoverLeaveTimer != null) { _hoverLeaveTimer.Stop(); _hoverLeaveTimer.Dispose(); _hoverLeaveTimer = null; }
-                if (_lockPollTimer != null) { _lockPollTimer.Stop(); _lockPollTimer.Dispose(); _lockPollTimer = null; }
+                if (_pointerPollTimer != null) { _pointerPollTimer.Stop(); _pointerPollTimer.Dispose(); _pointerPollTimer = null; }
                 if (_unlockPill != null && !_unlockPill.IsDisposed) { _unlockPill.Close(); _unlockPill.Dispose(); _unlockPill = null; }
-                if (_popup != null && !_popup.IsDisposed) { _popup.Close(); _popup.Dispose(); _popup = null; }
                 if (_fontPrimary != null) { _fontPrimary.Dispose(); _fontPrimary = null; }
                 if (_fontSecondary != null) { _fontSecondary.Dispose(); _fontSecondary = null; }
                 if (_fontBadge != null) { _fontBadge.Dispose(); _fontBadge = null; }
@@ -3785,14 +3999,32 @@ namespace DshCaptions
             base.Dispose(disposing);
         }
 
-        private void OnLockCornerPoll(object sender, EventArgs e)
+        private void SyncPointerTimer()
         {
-            if (!_cfg.clickThrough || IsDisposed || !IsHandleCreated)
+            if (_pointerPollTimer != null)
+                _pointerPollTimer.Enabled = !_stayHidden && Visible && (_cfg.clickThrough || _cfg.opacity == 0);
+        }
+
+        private void OnPointerPoll(object sender, EventArgs e)
+        {
+            if (IsDisposed || !IsHandleCreated || _stayHidden || !Visible) return;
+            if (!_cfg.clickThrough)
             {
-                _lockPollTimer.Stop();
+                if (_cfg.opacity != 0 || _dragging || _resizeEdge != 0) return;
+                if (IsCursorInCardZone(_hovered ? 5f : 0f))
+                {
+                    _hoverLeaveTimer.Stop();
+                    if (!_hovered) { _hovered = true; ScheduleFrame(); }
+                    if (_hoverBtnId != null && HitTestButton(PointToClient(Cursor.Position)) == null)
+                    {
+                        _hoverBtnId = null;
+                        ScheduleFrame();
+                    }
+                }
+                else if (_hovered && !_hoverLeaveTimer.Enabled) _hoverLeaveTimer.Start();
                 return;
             }
-            bool pillHovered = (_unlockPill != null && !_unlockPill.IsDisposed && _unlockPill.IsPillHovered);
+            bool pillHovered = (_unlockPill != null && !_unlockPill.IsDisposed && _unlockPill.Visible && _unlockPill.IsPillHovered);
             bool inCard = pillHovered || IsCursorInUnlockZone(8f) || IsCursorInCardZone(_lockedCardHover ? 10f : 4f);
             if (inCard != _lockedCardHover)
             {
@@ -3827,6 +4059,11 @@ namespace DshCaptions
             }
             if (_cardBoundsRect.IsEmpty) return;
 
+            if (_cfg.opacity == 0 && !_lockedCardHover)
+            {
+                if (_unlockPill != null && !_unlockPill.IsDisposed) _unlockPill.Hide();
+                return;
+            }
             bool createdNow = false;
             if (_unlockPill == null || _unlockPill.IsDisposed)
             {
@@ -3847,7 +4084,7 @@ namespace DshCaptions
             int topY = baseY + (int)Math.Round(_cardBoundsRect.Y + 7f * _dpiScale);
             bool dark = _cfg.ResolveDark();
             _unlockPill.SyncLayout(rightX, topY, dark, _dpiScale, _lockedCardHover, force || createdNow);
-            if (createdNow) _unlockPill.Show(this);
+            if (!_unlockPill.Visible) _unlockPill.Show(this);
         }
 
         private void EnsureFonts(float primaryPx, float secondaryPx, float badgePx)
@@ -3975,14 +4212,13 @@ namespace DshCaptions
                     Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE | Win32.SWP_FRAMECHANGED);
             }
 
+            SyncPointerTimer();
             if (_cfg.clickThrough && !_stayHidden)
             {
-                if (!_lockPollTimer.Enabled) _lockPollTimer.Start();
                 SyncUnlockPill(true);
             }
             else
             {
-                if (_lockPollTimer.Enabled) _lockPollTimer.Stop();
                 _lockedCornerHover = false;
                 _lockedCardHover = false;
                 DestroyUnlockPill();
@@ -4155,7 +4391,7 @@ namespace DshCaptions
             {
                 _frameTimer.Stop();
                 _shrinkTimer.Stop();
-                _lockPollTimer.Stop();
+                _pointerPollTimer.Stop();
                 _hoverLeaveTimer.Stop();
                 if (_popup != null && !_popup.IsDisposed) _popup.Close();
                 DestroyUnlockPill();
@@ -4409,12 +4645,12 @@ namespace DshCaptions
             };
 
             int px = Math.Max(wa.Left + 8, Math.Min(wa.Right - _popup.Width - 8, Right - _popup.Width - GetShadowMargin()));
-            int py = Top - _popup.Height - 6;
+            int py = Top - _popup.TallestHeight - 6;
             if (py < wa.Top + 8)
             {
                 py = Bottom + 6;
             }
-            py = Math.Max(wa.Top + 8, Math.Min(wa.Bottom - _popup.Height - 8, py));
+            py = Math.Max(wa.Top + 8, Math.Min(wa.Bottom - _popup.TallestHeight - 8, py));
             _popup.Location = new Point(px, py);
             _popup.Show(this);
             _popup.Activate();
@@ -4493,7 +4729,7 @@ namespace DshCaptions
 
             if (_cfg.clickThrough)
             {
-                // Use the exact same +8px hysteresis as OnLockCornerPoll so enter/exit never jitter
+                // Use the exact same +8px hysteresis as OnPointerPoll so enter/exit never jitter
                 float pad = 8f * _dpiScale;
                 bool inCorner = !_unlockCornerRect.IsEmpty
                     && e.Location.X >= _unlockCornerRect.X - pad && e.Location.X <= _unlockCornerRect.Right + pad
@@ -4723,6 +4959,7 @@ namespace DshCaptions
         {
             if (!IsHandleCreated || IsDisposed || _stayHidden) return;
 
+            SyncPointerTimer();
             UpdateDpiScale();
             int shadow = GetShadowMargin();
             int cardW = Math.Max(320, (int)Math.Round(_cfg.overlayWidth * _dpiScale));
@@ -4733,6 +4970,7 @@ namespace DshCaptions
             float subGap = (float)Math.Round(3f * _dpiScale);
             float innerW = Math.Max(160f, cardW - padX * 2f);
 
+            float strokePx = _cfg.outlineWidth * _dpiScale;
             float primaryPx = Math.Max(12f, _cfg.fontSize * _dpiScale);
             float secondaryPx = Math.Max(11f, (float)(_cfg.fontSize * _cfg.secondaryFontScale * _dpiScale));
             float badgePx = Math.Max(11f, 12f * _dpiScale);
@@ -4744,6 +4982,7 @@ namespace DshCaptions
 
             var sigSb = new StringBuilder(360);
             sigSb.Append(cardW).Append('|').Append(_cfg.fontSize).Append('|').Append(_cfg.secondaryFontScale.ToString("F2"))
+                 .Append('|').Append(_cfg.fontColor.ToArgb()).Append('|').Append(_cfg.outlineColor.ToArgb()).Append('|').Append(_cfg.outlineWidth)
                  .Append('|').Append(_cfg.opacity).Append('|').Append(_cfg.displayMode).Append('|').Append(_cfg.overlayTheme)
                  .Append('|').Append(_cfg.fontFamily).Append(_cfg.fontBold).Append(_paused).Append(_meetingPaused).Append(_meeting != null).Append('|').Append(_cfg.translationEnabled ? 'T' : 'F')
                  .Append('|').Append(_cfg.clickThrough ? 'L' : 'U')
@@ -4772,21 +5011,21 @@ namespace DshCaptions
             var skin = ScribeTheme.For(dark);
             Color borderCol = dark ? Color.White : skin.Secondary;
             Color primaryFg = skin.Ink;
-            Color secondaryFg = skin.Secondary;
             Color mutedFg = skin.Muted;
-            Color livePrimaryFg = skin.Ink;
-            Color errorFg = skin.Ink;
+            Color captionInk = _cfg.fontColor.IsEmpty ? skin.Ink : _cfg.fontColor;
+            Color secondaryInk = _cfg.fontColor.IsEmpty ? skin.Secondary : _cfg.fontColor;
 
             EnsureFonts(primaryPx, secondaryPx, badgePx);
 
             using (var sf = new StringFormat(StringFormat.GenericTypographic))
             {
                 sf.Alignment = StringAlignment.Center;
-                sf.LineAlignment = StringAlignment.Near;
+                sf.LineAlignment = StringAlignment.Center;
                 sf.Trimming = StringTrimming.EllipsisCharacter;
                 sf.FormatFlags = StringFormatFlags.FitBlackBox;
 
                 var blocks = new List<BlockLayout>();
+                int fitted, topLines = 0;
                 using (var mg = Graphics.FromImage(_measureBmp))
                 {
                     mg.TextRenderingHint = TextRenderingHint.AntiAlias;
@@ -4851,18 +5090,18 @@ namespace DshCaptions
 
                         if (!string.IsNullOrEmpty(bl.topText))
                         {
-                            SizeF sz1 = mg.MeasureString(bl.topText, _fontPrimary, new SizeF(innerW, 1000f), sf);
-                            bl.topHeight = (float)Math.Ceiling(sz1.Height + 3f * _dpiScale);
+                            SizeF sz1 = mg.MeasureString(bl.topText, _fontPrimary, new SizeF(innerW, 1000f), sf, out fitted, out topLines);
+                            bl.topHeight = (float)Math.Ceiling(sz1.Height + Math.Max(3f * _dpiScale, 2f * strokePx));
                         }
                         if (!string.IsNullOrEmpty(bl.bottomText))
                         {
                             SizeF sz2 = mg.MeasureString(bl.bottomText, _fontSecondary, new SizeF(innerW, 1000f), sf);
-                            bl.bottomHeight = (float)Math.Ceiling(sz2.Height + 2f * _dpiScale);
+                            bl.bottomHeight = (float)Math.Ceiling(sz2.Height + Math.Max(2f * _dpiScale, 2f * strokePx));
                         }
                         if (!string.IsNullOrEmpty(bl.errorText))
                         {
                             SizeF sz3 = mg.MeasureString(bl.errorText, _fontBadge, new SizeF(innerW, 400f), sf);
-                            bl.errorHeight = (float)Math.Ceiling(sz3.Height + 2f * _dpiScale);
+                            bl.errorHeight = (float)Math.Ceiling(sz3.Height + Math.Max(2f * _dpiScale, 2f * strokePx));
                         }
                         blocks.Add(bl);
                     }
@@ -4875,8 +5114,8 @@ namespace DshCaptions
                         emptyBl.errorText = "";
                         emptyBl.topIsPrimary = false;
                         emptyBl.isMutedPlaceholder = true;
-                        SizeF szEmpty = mg.MeasureString(emptyBl.topText, _fontSecondary, new SizeF(innerW, 400f), sf);
-                        emptyBl.topHeight = (float)Math.Ceiling(szEmpty.Height + 3f * _dpiScale);
+                        SizeF szEmpty = mg.MeasureString(emptyBl.topText, _fontSecondary, new SizeF(innerW, 400f), sf, out fitted, out topLines);
+                        emptyBl.topHeight = (float)Math.Ceiling(szEmpty.Height + Math.Max(3f * _dpiScale, 2f * strokePx));
                         blocks.Add(emptyBl);
                     }
                 }
@@ -5007,12 +5246,13 @@ namespace DshCaptions
                     g.TextRenderingHint = TextRenderingHint.AntiAlias;
                     g.Clear(Color.Transparent);
 
-                    // Soft layered outer drop shadow for real floating elevation
-                    for (int layer = 3; layer >= 1; layer--)
+                    // Keep the soft shadow outside the panel. A zero-opacity body
+                    // must publish zero alpha, including corners and margins.
+                    for (int layer = 3; _cfg.opacity > 0 && layer >= 1; layer--)
                     {
                         float spread = layer * 2.4f * _dpiScale;
                         float dy = layer * 1.4f * _dpiScale;
-                        int sa = dark ? (18 / layer) : (14 / layer);
+                        int sa = (int)Math.Round((dark ? 18 : 14) / (float)layer * Math.Min(1, _cfg.opacity / 60f));
                         var sr = new RectangleF(cardX - spread * 0.5f, cardY + dy - spread * 0.25f, cardW + spread, cardH + spread * 0.85f);
                         using (GraphicsPath sp = CreateRoundedRect(sr, radius + spread * 0.3f))
                         using (var sb = new SolidBrush(Color.FromArgb(sa, 0, 0, 0)))
@@ -5021,7 +5261,19 @@ namespace DshCaptions
                         }
                     }
 
-                    skin.Panel(g, new RectangleF(cardX, cardY, cardW, cardH), _dpiScale, _cfg.opacity, cinema);
+                    skin.Panel(g, _cardBoundsRect, _dpiScale, _cfg.opacity, cinema, true);
+                    if (showToolbar && _cfg.opacity < 60)
+                    {
+                        // Only the controls need a backdrop over a busy video.
+                        var rail = new RectangleF(cardX + 5 * _dpiScale, cardY + 3 * _dpiScale, cardW - 10 * _dpiScale, 34 * _dpiScale);
+                        skin.Panel(g, rail, _dpiScale, 94, cinema);
+                        if (_cfg.opacity == 0)
+                        {
+                            float center = cardY + toolbarH + _bodyHeight * 0.5f;
+                            SubtitleText.Grip(g, skin, cardX, center, _dpiScale, 7);
+                            SubtitleText.Grip(g, skin, cardX + cardW - 7 * _dpiScale, center, _dpiScale, 7);
+                        }
+                    }
 
                     // Edge resize guide indicator (Codex monochrome)
                     if (_resizeEdge != 0)
@@ -5046,6 +5298,8 @@ namespace DshCaptions
                         }
                     }
 
+                    bool singleLine = blocks.Count == 1 && topLines == 1 &&
+                        String.IsNullOrEmpty(blocks[0].bottomText) && String.IsNullOrEmpty(blocks[0].errorText);
                     // Unlocked hover toolbar
                     if (showToolbar)
                     {
@@ -5119,26 +5373,29 @@ namespace DshCaptions
                         }
 
                         // Subtle divider under toolbar
-                        float tbSepY = cardY + toolbarH + 4f * _dpiScale;
-                        using (var sp = new Pen(Color.FromArgb(dark ? 22 : 18, borderCol.R, borderCol.G, borderCol.B), 1f))
+                        if (_cfg.opacity >= 60)
                         {
-                            g.DrawLine(sp, cardX + 14f * _dpiScale, tbSepY, cardX + cardW - 14f * _dpiScale, tbSepY);
+                            float tbSepY = cardY + toolbarH + 4f * _dpiScale;
+                            using (var sp = new Pen(Color.FromArgb(dark ? 22 : 18, borderCol), 1f))
+                                g.DrawLine(sp, cardX + 14f * _dpiScale, tbSepY, cardX + cardW - 14f * _dpiScale, tbSepY);
                         }
                     }
-                    else
+                    else if (_cfg.opacity > 0)
                     {
                         // Compact mark when the toolbar is hidden
                         float brandSz = (float)Math.Round(20f * _dpiScale);
                         float brandOp = _cfg.clickThrough ? (_lockedCardHover ? 0.80f : 0.58f) : 0.78f;
-                        UiDraw.DrawBrandIcon(g, cardX + 11f * _dpiScale, cardY + 9f * _dpiScale, brandSz, dark, brandOp);
+                        float brandY = singleLine ? (_bodyHeight - brandSz) * 0.5f : 9f * _dpiScale;
+                        UiDraw.DrawBrandIcon(g, cardX + 11f * _dpiScale, cardY + brandY, brandSz, dark, brandOp);
                     }
 
                     // Subtitle text blocks
-                    float curY = cardY + padY + toolbarH + (_bodyHeight - wanted);
-                    using (var priBrush = new SolidBrush(primaryFg))
-                    using (var livePriBrush = new SolidBrush(livePrimaryFg))
-                    using (var secBrush = new SolidBrush(secondaryFg))
-                    using (var errBrush = new SolidBrush(errorFg))
+                    // Centre in the actual body, including the minimum height
+                    // and the extra space retained while shrinking. A hover
+                    // toolbar occupies its own slot and never shifts the text.
+                    float curY = cardY + toolbarH + (_bodyHeight - totalContentH) * 0.5f;
+                    using (var priBrush = new SolidBrush(captionInk))
+                    using (var secBrush = new SolidBrush(secondaryInk))
                     using (var liveDotBrush = new SolidBrush(skin.Ink))
                     using (var shadowBrush = new SolidBrush(Color.FromArgb(cinema ? 185 : (dark ? 130 : 22), 0, 0, 0)))
                     {
@@ -5147,20 +5404,22 @@ namespace DshCaptions
                             if (i > 0)
                             {
                                 float divY = curY + itemGap * 0.48f;
-                                using (var divPen = new Pen(Color.FromArgb(dark ? 24 : 18, borderCol.R, borderCol.G, borderCol.B), 1f))
+                                if (_cfg.opacity > 0)
                                 {
-                                    g.DrawLine(divPen, cardX + padX + innerW * 0.22f, divY, cardX + padX + innerW * 0.78f, divY);
+                                    int alpha = (int)((dark ? 24 : 18) * Math.Min(1f, _cfg.opacity / 60f));
+                                    using (var divPen = new Pen(Color.FromArgb(alpha, borderCol), 1f))
+                                        g.DrawLine(divPen, cardX + padX + innerW * 0.22f, divY, cardX + padX + innerW * 0.78f, divY);
                                 }
                                 curY += itemGap;
                             }
 
                             BlockLayout bl = blocks[i];
                             Font topFont = bl.topIsPrimary ? _fontPrimary : _fontSecondary;
-                            Brush topBrush = bl.isMutedPlaceholder ? secBrush : (bl.isLive ? livePriBrush : priBrush);
+                            Brush topBrush = bl.isMutedPlaceholder ? secBrush : priBrush;
 
                             if (!string.IsNullOrEmpty(bl.topText))
                             {
-                                if (bl.isLive && !bl.isMutedPlaceholder)
+                                if (_cfg.opacity > 0 && bl.isLive && !bl.isMutedPlaceholder && (i > 0 || showToolbar))
                                 {
                                     float liveDotSz = Math.Max(4f, 4.5f * _dpiScale);
                                     float liveDotX = cardX + 12f * _dpiScale;
@@ -5168,28 +5427,28 @@ namespace DshCaptions
                                     g.FillEllipse(liveDotBrush, liveDotX, liveDotY, liveDotSz, liveDotSz);
                                 }
                                 float sOff = Math.Max(1f, 1.2f * _dpiScale);
-                                var topShadowRect = new RectangleF(cardX + padX, curY + sOff, innerW, bl.topHeight + 4f);
-                                var topRect = new RectangleF(cardX + padX, curY, innerW, bl.topHeight + 4f);
-                                if (dark) g.DrawString(bl.topText, topFont, shadowBrush, topShadowRect, sf);
-                                g.DrawString(bl.topText, topFont, topBrush, topRect, sf);
+                                var topRect = new RectangleF(cardX + padX, curY, innerW, bl.topHeight);
+                                if (dark && strokePx == 0 && _cfg.opacity > 0 && !singleLine)
+                                    g.DrawString(bl.topText, topFont, shadowBrush, new RectangleF(topRect.X, topRect.Y + sOff, innerW, bl.topHeight), sf);
+                                SubtitleText.Draw(g, bl.topText, topFont, topBrush, topRect, sf, _cfg.outlineColor, strokePx, singleLine);
                                 curY += bl.topHeight;
                             }
 
                             if (!string.IsNullOrEmpty(bl.bottomText))
                             {
                                 curY += subGap;
-                                var botShadowRect = new RectangleF(cardX + padX, curY + 1f, innerW, bl.bottomHeight + 4f);
-                                var botRect = new RectangleF(cardX + padX, curY, innerW, bl.bottomHeight + 4f);
-                                if (dark) g.DrawString(bl.bottomText, _fontSecondary, shadowBrush, botShadowRect, sf);
-                                g.DrawString(bl.bottomText, _fontSecondary, secBrush, botRect, sf);
+                                var botRect = new RectangleF(cardX + padX, curY, innerW, bl.bottomHeight);
+                                if (dark && strokePx == 0 && _cfg.opacity > 0)
+                                    g.DrawString(bl.bottomText, _fontSecondary, shadowBrush, new RectangleF(botRect.X, botRect.Y + _dpiScale, innerW, bl.bottomHeight), sf);
+                                SubtitleText.Draw(g, bl.bottomText, _fontSecondary, secBrush, botRect, sf, _cfg.outlineColor, strokePx);
                                 curY += bl.bottomHeight;
                             }
 
                             if (!string.IsNullOrEmpty(bl.errorText))
                             {
                                 curY += 2f * _dpiScale;
-                                var errRect = new RectangleF(cardX + padX, curY, innerW, bl.errorHeight + 4f);
-                                g.DrawString(bl.errorText, _fontBadge, errBrush, errRect, sf);
+                                var errRect = new RectangleF(cardX + padX, curY, innerW, bl.errorHeight);
+                                SubtitleText.Draw(g, bl.errorText, _fontBadge, priBrush, errRect, sf, _cfg.outlineColor, strokePx);
                                 curY += bl.errorHeight;
                             }
                         }

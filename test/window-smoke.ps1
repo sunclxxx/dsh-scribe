@@ -58,9 +58,17 @@ Assert-WindowCondition ($null -eq $prompt.GetValue($null)) 'Prompt appeared afte
 $observe.Invoke($null,@($true))
 $popup = $prompt.GetValue($null)
 Assert-WindowCondition ($popup.Visible) 'Missing prompt'
-function Wait-Transition {
+$motion = $popup.GetType().GetField('_motion',$private).GetValue($popup)
+# Wait for the animation itself. A fixed sleep can finish before WinForms
+# processes the last timer tick on a busy desktop.
+function Wait-Transition([switch]$Tuck) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    while ($timer.ElapsedMilliseconds -lt 360) { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 10 }
+    do {
+        [Windows.Forms.Application]::DoEvents()
+        if (!$motion.Enabled -and (!$Tuck -or !$delay.Enabled)) { return }
+        Start-Sleep -Milliseconds 10
+    } while ($timer.ElapsedMilliseconds -lt 1800)
+    throw "Animation timeout, motion=$($motion.Enabled), tuck=$Tuck"
 }
 Wait-Transition
 Assert-WindowCondition ($popup.Asking -and $popup.Width -gt $popup.Height * 4) 'Prompt did not expand'
@@ -176,6 +184,9 @@ Assert-WindowCondition ($delay.Interval -eq 3000) 'Idle delay changed'
 $delay.Interval = 60
 $cx = $area.Left + [int]($area.Width/2)
 $cy = $area.Top + [int]($area.Height/2)
+# Keep the synthetic hover targets away from the user's actual pointer.
+if ([Math]::Abs([Windows.Forms.Cursor]::Position.X - $cx) -lt 150) { $cx = $area.Left + [int]($area.Width/3) }
+if ([Math]::Abs([Windows.Forms.Cursor]::Position.Y - $cy) -lt 150) { $cy = $area.Top + [int]($area.Height/3) }
 foreach ($pos in @(
     @('left', ($area.Left+65), $cy),
     @('right', ($area.Right-115), $cy),
@@ -187,7 +198,7 @@ foreach ($pos in @(
     $full = $popup.Bounds
     Assert-WindowCondition ((Get-IslandField '_edge') -eq $edge -and $full.$edge -eq $area.$edge) "Incorrect dock $edge"
     Send-IslandHover $false
-    Wait-Transition
+    Wait-Transition -Tuck
     $tucked = $popup.Bounds
     $short = [Math]::Min($tucked.Width,$tucked.Height)
     $frame = $popup.GetType().BaseType.GetField('_surface', $private).GetValue($popup)
@@ -203,7 +214,7 @@ foreach ($pos in @(
 $popup.Configure($true,$false,'Offline test',$true,70,36,$area.Right-85,$area.Bottom-80,'bottom')
 Assert-WindowCondition ($popup.Bottom -eq $area.Bottom) 'Dock was lost on resize'
 Send-IslandHover $false
-Wait-Transition
+Wait-Transition -Tuck
 Assert-WindowCondition ($popup.Height -lt $popup.Width) 'Expected a tucked ball before the prompt'
 $popup.Expand('')
 Wait-Transition
@@ -340,6 +351,24 @@ try {
     foreach ($point in $glyphs) {
         Assert-WindowCondition ($frame.GetPixel($point.X,$point.Y).ToArgb() -eq $ink) 'Background opacity changed text opacity'
     }
+    $clearPanel = $faded.Clone()
+    $clearPanel.meetingOpacity = 0
+    $clearPanel.meetingFontColor = [Drawing.Color]::Gold
+    $clearPanel.meetingOutlineColor = [Drawing.Color]::Navy
+    $clearPanel.meetingOutlineWidth = 2
+    $form.UpdateConfig($clearPanel)
+    [Windows.Forms.Application]::DoEvents()
+    Assert-WindowCondition ($frame.GetPixel(9,105).A -eq 0 -and $frame.GetPixel(45,20).A -gt 200) 'Fully transparent body hid the meeting controls'
+    $fill = 0
+    $outline = 0
+    foreach ($y in 80..145) {
+        foreach ($x in 20..160) {
+            $pixel = $frame.GetPixel($x, $y).ToArgb()
+            if ($pixel -eq $clearPanel.meetingFontColor.ToArgb()) { $fill++ }
+            if ($pixel -eq $clearPanel.meetingOutlineColor.ToArgb()) { $outline++ }
+        }
+    }
+    Assert-WindowCondition ($fill -gt 0 -and $outline -gt 0) 'Missing meeting fill or outline'
     $form.UpdateConfig($style)
     Assert-WindowCondition ($panel.GetType().BaseType.GetField('Body',$private).GetValue($panel).Bold) 'Body not bold'
     Assert-WindowCondition (!$panel.GetType().GetField('_speakerFont',$private).GetValue($panel).Bold) 'Speaker weight ignored'
@@ -395,6 +424,24 @@ try {
                 $visible = @($pages | Where-Object { $_.Visible })
                 Assert-WindowCondition ($visible.Count -eq 1 -and $pages[$page].Visible) "Wrong page $page"
                 Assert-WindowCondition ($quick.Location -eq $location) 'Tabs moved the settings popup'
+                Assert-WindowCondition ($quick.Height -le $quick.TallestHeight -and $quick.Bottom -le $area.Bottom) 'Quick settings outside work area'
+                if ($page -eq 1) {
+                    $presets = $quick.GetType().GetField('_presets',$private).GetValue($quick)
+                    $stroke = $quick.GetType().GetField('_trkOutline',$private).GetValue($quick)
+                    $opacity = $quick.GetType().GetField('_trkOpacity',$private).GetValue($quick)
+                    Assert-WindowCondition ($opacity.Minimum -eq 0 -and $opacity.Maximum -eq 100) 'Full opacity range unavailable'
+                    $presets[1].GetType().GetMethod('OnClick',$private).Invoke($presets[1],@([EventArgs]::Empty))
+                    $actual = Get-OverlayField '_cfg'
+                    Assert-WindowCondition ($actual.fontColor.ToArgb() -eq -1 -and $actual.outlineColor.ToArgb() -eq [Drawing.Color]::Black.ToArgb() -and
+                        $actual.outlineWidth -eq 1.5 -and $stroke.Value -eq 3) 'Caption preset and slider out of sync'
+                    $rightKey = [Windows.Forms.KeyEventArgs]::new([Windows.Forms.Keys]::Right)
+                    $stroke.GetType().GetMethod('OnKeyDown',$private).Invoke($stroke,@($rightKey))
+                    Assert-WindowCondition ($actual.outlineWidth -eq 2) 'Keyboard stroke step was not 0.5'
+                    $stroke.GetType().GetMethod('UpdateFromX',$private).Invoke($stroke,@([int]($stroke.Width * 0.61)))
+                    Assert-WindowCondition ($actual.outlineWidth -eq 2.5) 'Half-pixel preview ignored'
+                    $presets[0].GetType().GetMethod('OnClick',$private).Invoke($presets[0],@([EventArgs]::Empty))
+                    Assert-WindowCondition ($actual.fontColor.IsEmpty -and $actual.outlineWidth -eq 0) 'Reset left a pending stroke value'
+                }
                 foreach ($control in $pages[$page].Controls) {
                     Assert-WindowCondition ($pages[$page].ClientRectangle.Contains($control.Bounds)) "Clipped quick setting $($control.Name)"
                 }
@@ -445,6 +492,86 @@ try {
     Invoke-PanelClick (Get-OverlayField '_meeting') 'EndButton'
     $form.UpdateContent($items, '', $false, '', '', 0, $true, $null, '')
     Assert-WindowCondition ((Get-OverlayField '_unlockPill').Visible) 'Unlock control did not remain'
+    # Reproduce a compact, single translated line with a pending marker.
+    # Inspect the same ARGB pixels the window submits to UpdateLayeredWindow.
+    $one = $config.Clone()
+    $one.clickThrough = $false
+    $one.overlayTheme = 'light'
+    $one.fontFamily = 'yahei'
+    $one.fontBold = $true
+    $one.fontSize = 18
+    $one.opacity = 20
+    $one.displayMode = 'translation-only'
+    $one.maxLines = 1
+    $item.sourceText = 'More.'
+    $item.translatedText = '还有。'
+    $item.pending = $true
+    $form.SetListening($false,$false,$false,'')
+    $form.UpdateContent($items,'',$false,'','',0,$true,$null,'')
+    $form.UpdateConfig($one)
+    $hover.SetValue($form,$false)
+    $type.GetField('_bodyHeight',$private).SetValue($form,0)
+    $render.Invoke($form,@($true))
+    $card = Get-OverlayField '_cardBoundsRect'
+    $bitmap = Get-OverlayField '_surface'
+    $scale = Get-OverlayField '_dpiScale'
+    $cy = ($card.Top + $card.Bottom) / 2
+    $cx = [int]($bitmap.Width / 2)
+    $radius = [int](60 * $scale)
+    $pad = [int]($card.X + 50 * $scale)
+    Assert-WindowCondition ($bitmap.GetPixel($pad,$cy).A -eq 51) 'Shadow changed 20 percent background alpha'
+    # The full glyph centering matrix is exercised by caption-render.ps1.
+    $clear = $one.Clone()
+    $clear.opacity = 0
+    $clear.fontColor = [Drawing.Color]::White
+    $clear.outlineColor = [Drawing.Color]::Black
+    $clear.outlineWidth = 1.5
+    $form.UpdateConfig($clear)
+    $render.Invoke($form,@($false))
+    $poll = Get-OverlayField '_pointerPollTimer'
+    Assert-WindowCondition ($poll.Enabled -and $bitmap.GetPixel($pad,$cy).A -eq 0) 'Transparent background lacks hover detection'
+    foreach ($y in 0..($bitmap.Height-1)) {
+        Assert-WindowCondition ($bitmap.GetPixel($pad,$y).A -eq 0) 'Shadow or rim survived full transparency'
+    }
+    $white = $black = 0
+    foreach ($y in ([int]$card.Top)..([int]$card.Bottom-1)) {
+        foreach ($x in ($cx-$radius)..($cx+$radius)) {
+            $pixel = $bitmap.GetPixel($x,$y)
+            if ($pixel.A -eq 255 -and $pixel.R -gt 248) { $white++ }
+            if ($pixel.A -eq 255 -and $pixel.R -lt 8) { $black++ }
+        }
+    }
+    Assert-WindowCondition ($white -gt 0 -and $black -gt 0) 'Missing white text or black stroke'
+    # Simulate the pointer over an alpha-zero pixel without moving the real cursor.
+    $type.GetField('_cardBoundsRect',$private).SetValue($form,[Drawing.RectangleF]::new(-50000,-50000,100000,100000))
+    $type.GetMethod('OnPointerPoll',$private).Invoke($form,@($null,[EventArgs]::Empty))
+    $render.Invoke($form,@($false))
+    Assert-WindowCondition ((Get-OverlayField '_hovered') -and (Get-OverlayField '_toolbarBtns').Count -gt 0 -and
+        $bitmap.GetPixel($pad,[int]($card.Y-12*$scale)).A -gt 200) 'Transparent toolbar unreachable'
+    $grip = [Drawing.Point]::new([int]($card.Left+3*$scale),[int]$cy)
+    Assert-WindowCondition ($bitmap.GetPixel($grip.X,$grip.Y).A -gt 200 -and
+        $type.GetMethod('HitTestResizeEdge',$private).Invoke($form,@($grip)) -eq -1) 'Missing transparent resize handle'
+    $locked = $clear.Clone()
+    $locked.clickThrough = $true
+    $form.UpdateConfig($locked)
+    $render.Invoke($form,@($true))
+    $lockedHover = $type.GetField('_lockedCardHover',$private)
+    $syncPill = $type.GetMethod('SyncUnlockPill',$private)
+    foreach ($entered in $true,$false,$true) {
+        $lockedHover.SetValue($form,$entered)
+        $syncPill.Invoke($form,@($true))
+        Assert-WindowCondition ((Get-OverlayField '_unlockPill').Visible -eq $entered) 'Transparent unlock visibility mismatch'
+    }
+    $form.SetPresentation($true)
+    Assert-WindowCondition (!$poll.Enabled) 'Hidden overlay kept a pointer timer'
+    $form.SetPresentation($false)
+    $form.UpdateConfig($one)
+    $render.Invoke($form,@($true))
+    Assert-WindowCondition (!$poll.Enabled) 'Idle pointer timer leaked after opacity change'
+    # Also close the owner with a popup still open, as when the plugin unloads.
+    $type.GetField('_popupClosedTick',$private).SetValue($form,0) # skip double-click debounce
+    $type.GetMethod('ToggleQuickSettingsPopup',$private).Invoke($form,@())
+    Assert-WindowCondition ((Get-OverlayField '_popup').Visible) 'Could not reopen settings'
     Write-Output "Inset $gap. Meeting $bounds. Normal $initial. Expanded $large."
 } finally {
     $form.Dispose()

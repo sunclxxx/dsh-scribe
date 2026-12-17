@@ -1,7 +1,7 @@
 {
   "name": "dsh-scribe",
   "displayName": "听译助手 · DSH Scribe",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "description": "听译助手 · Live captions, bilingual translation, speaker-aware meeting notes and AI summaries for DeepSeek Harness on Windows.",
   "author": "sunclxxx",
   "license": "MIT",

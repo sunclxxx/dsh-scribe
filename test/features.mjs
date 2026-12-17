@@ -517,16 +517,30 @@ test("explicit text and PNG notes survive pause, stay out of captions and never 
   assert.ok(!fs.readdirSync(path.join(getRuntimeDir(), "meetings")).some(f => f.startsWith(id)));
 });
 
+test("caption colors, half-pixel outlines and transparent backgrounds use validated independent fields", () => {
+  const s = sanitizeSettings({ fontColor: "#fafafa", outlineColor: "#0d0d0d", outlineWidth: 1.31, opacity: 0,
+    meetingFontColor: "#123abc", meetingOutlineColor: "#cdefab", meetingOutlineWidth: 8, meetingOpacity: 0, orbOpacity: 0 });
+  assert.deepEqual([s.fontColor, s.outlineColor, s.outlineWidth, s.opacity], ["#FAFAFA", "#0D0D0D", 1.5, 0]);
+  assert.deepEqual([s.meetingFontColor, s.meetingOutlineColor, s.meetingOutlineWidth, s.meetingOpacity, s.orbOpacity],
+    ["#123ABC", "#CDEFAB", 4, 0, 20]);
+  assert.deepEqual(sanitizeSettings({ fontColor: "#fff", outlineColor: "", outlineWidth: Infinity, opacity: null,
+    meetingFontColor: "transparent", meetingOutlineColor: "#00000000", meetingOutlineWidth: "2" }, s), s);
+  assert.equal(sanitizeSettings({ fontColor: "" }, s).fontColor, "");
+  assert.equal(sanitizeSettings({ outlineWidth: -1 }, s).outlineWidth, 0);
+  assert.deepEqual([DEFAULT_SETTINGS.fontColor, DEFAULT_SETTINGS.outlineWidth, DEFAULT_SETTINGS.meetingOutlineWidth], ["", 0, 0]);
+});
+
 test("meeting style and geometry are validated, saved and independent from ordinary captions", async t => {
   const extremes = sanitizeSettings({ meetingWidth: 10, meetingHeight: 3000, meetingFontSize: 99, meetingOpacity: -5,
     meetingFontFamily: "invalid", meetingDisplayMode: "bad", meetingTheme: "bad" });
   assert.deepEqual([extremes.meetingWidth, extremes.meetingHeight, extremes.meetingFontSize, extremes.meetingOpacity],
-    [320, 960, 32, 20]);
+    [320, 960, 32, 0]);
   assert.equal(extremes.meetingFontFamily, "auto");
   assert.equal(extremes.meetingDisplayMode, "bilingual-source-first");
   assert.equal(extremes.meetingTheme, "dsh");
   const host = await startCaptionHarness(t, { translationEnabled: false, opacity: 73, fontSize: 24, overlayWidth: 700 });
   const fields = { meetingFontBold: true, meetingSpeakerBold: false, fontBold: true, meetingWidth: 539, meetingHeight: 461, meetingOpacity: 62, meetingFontSize: 17,
+    meetingFontColor: "#00AABB", meetingOutlineColor: "#663377", meetingOutlineWidth: 2.5,
     meetingX: -541, meetingY: 91, meetingFontFamily: "yahei", meetingTheme: "light", meetingDisplayMode: "source-only" };
   host.patch(fields);
   const live = (await host.state()).settings, disk = loadSettings();
@@ -535,7 +549,11 @@ test("meeting style and geometry are validated, saved and independent from ordin
     assert.equal(disk[k], v);
   }
   assert.deepEqual([disk.fontSize, disk.opacity, disk.overlayWidth, disk.overlayX], [24, 73, 700, -1]);
-  await host.invokeApi("POST", "/settings", { fontSize: 30, opacity: 87, overlayWidth: 590 });
+  await host.invokeApi("POST", "/settings", { fontSize: 30, opacity: 0, overlayWidth: 590,
+    fontColor: "#ffffff", outlineColor: "#000000", outlineWidth: 1.5 });
+  const next = loadSettings();
+  assert.deepEqual([next.opacity, next.fontColor, next.outlineWidth, next.meetingFontColor, next.meetingOutlineWidth],
+    [0, "#FFFFFF", 1.5, "#00AABB", 2.5]);
   assert.equal(loadSettings().meetingOpacity, 62);
   assert.equal(loadSettings().meetingFontSize, 17);
 });

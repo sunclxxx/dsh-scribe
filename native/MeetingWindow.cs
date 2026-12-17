@@ -210,7 +210,8 @@ namespace DshCaptions
         }
         protected override void OnMouseCaptureChanged(EventArgs e) { if (!Capture) FinishDrag(); }
 
-        protected void LabelText(Graphics g, string value, Font font, Color color, Rectangle rect, bool wrap = false)
+        protected void LabelText(Graphics g, string value, Font font, Color color, Rectangle rect,
+            bool wrap = false, Color outline = default(Color), float stroke = 0)
         {
             if (rect.Width <= 0 || rect.Height <= 0 || String.IsNullOrEmpty(value)) return;
             using (var format = new StringFormat(StringFormat.GenericTypographic))
@@ -219,7 +220,7 @@ namespace DshCaptions
                 format.Trimming = StringTrimming.EllipsisCharacter;
                 format.FormatFlags = wrap ? StringFormatFlags.LineLimit : StringFormatFlags.NoWrap;
                 format.LineAlignment = wrap ? StringAlignment.Near : StringAlignment.Center;
-                g.DrawString(value, font, ink, rect, format);
+                SubtitleText.Draw(g, value, font, ink, rect, format, outline, stroke);
             }
         }
 
@@ -604,10 +605,29 @@ namespace DshCaptions
             var t = ScribeTheme.For(_dark);
             t.Panel(g, new RectangleF(1, 1, Width - 2, Height - 2), ScaleFactor, _config.meetingOpacity, _config.meetingTheme == "cinema");
             int x = Px(14), w = Width - 2 * x, bottom = Height - Px(37);
+            float stroke = _config.meetingOutlineWidth * ScaleFactor;
+            int inset = (int)Math.Ceiling(stroke);
+            int lineGap = Math.Max(Px(4), 2 * inset);
+            Color fill = _config.meetingFontColor;
+            if (_config.meetingOpacity < 60)
+            {
+                // Keep drag, resize and action targets usable while the
+                // transcript area itself can be completely transparent.
+                t.Panel(g, new RectangleF(1, 1, Width - 2, Px(41)), ScaleFactor, 94, false);
+                t.Panel(g, new RectangleF(1, bottom, Width - 2, Height - bottom - 1), ScaleFactor, 94, false);
+                if (_config.meetingOpacity == 0)
+                {
+                    SubtitleText.Grip(g, t, 0, Height / 2, ScaleFactor, 6);
+                    SubtitleText.Grip(g, t, Width - Px(6), Height / 2, ScaleFactor, 6);
+                }
+            }
             using (var pen = new Pen(Color.FromArgb(_dark ? 50 : 36, t.Secondary), Math.Max(1, Px(1))))
             {
-                g.DrawLine(pen, x, Px(42), Width - x, Px(42));
-                g.DrawLine(pen, x, bottom, Width - x, bottom);
+                if (_config.meetingOpacity >= 60)
+                {
+                    g.DrawLine(pen, x, Px(42), Width - x, Px(42));
+                    g.DrawLine(pen, x, bottom, Width - x, bottom);
+                }
                 for (int n = 7; n <= 15; n += 4)
                     g.DrawLine(pen, Width - Px(n + 3), Height - Px(6), Width - Px(6), Height - Px(n + 3));
             }
@@ -633,7 +653,8 @@ namespace DshCaptions
             if (_items.Count == 0)
             {
                 string hint = String.IsNullOrEmpty(_hint) ? "等待会议发言…" : _hint;
-                LabelText(g, hint, Body, t.Muted, new Rectangle(x, y, w, bottom - y), true);
+                LabelText(g, hint, Body, fill.IsEmpty ? t.Muted : fill, new Rectangle(x, y, w, bottom - y), true,
+                    _config.meetingOutlineColor, stroke);
             }
 
             // Latest utterance stays at a fixed reading position, older lines fill the remaining space.
@@ -644,10 +665,12 @@ namespace DshCaptions
                 string name = String.IsNullOrEmpty(row.speaker) ? (row.isLive ? "正在听写" : "发言") : row.speaker;
                 if (row.pending) name += "  ·  翻译中";
                 if (!String.IsNullOrEmpty(row.error)) name += "  ·  翻译失败";
-                using (var dot = new SolidBrush(latest ? t.Ink : t.Track))
+                Color nameInk = fill.IsEmpty ? (latest ? t.Ink : t.Secondary) : fill;
+                using (var dot = new SolidBrush(fill.IsEmpty && !latest ? t.Track : nameInk))
                     g.FillEllipse(dot, x, y + Px(7), Px(6), Px(6));
-                LabelText(g, name, String.IsNullOrEmpty(row.speaker) ? Small : _speakerFont, latest ? t.Ink : t.Secondary, new Rectangle(x + Px(12), y, w - Px(12), Px(20)));
-                y += Px(21);
+                LabelText(g, name, String.IsNullOrEmpty(row.speaker) ? Small : _speakerFont, nameInk,
+                    new Rectangle(x + Px(12), y, w - Px(12), Px(20)), false, _config.meetingOutlineColor, stroke);
+                y += Px(21) + inset;
                 string src = row.sourceText, tr = row.translatedText;
                 string mode = _config.meetingDisplayMode;
                 if (mode == "source-only") tr = "";
@@ -658,9 +681,9 @@ namespace DshCaptions
                 {
                     string s = lines[j];
                     if (String.IsNullOrEmpty(s) || bottom - y < Body.Height) continue;
-                    int available = bottom - y - Px(3);
-                    if (j == 0 && !String.IsNullOrEmpty(lines[1]) && available >= Body.Height * 2 + Px(4))
-                        available -= Body.Height + Px(4);
+                    int available = bottom - y - Math.Max(Px(3), inset);
+                    if (j == 0 && !String.IsNullOrEmpty(lines[1]) && available >= Body.Height * 2 + lineGap)
+                        available -= Body.Height + lineGap;
                     int height;
                     using (var sf = new StringFormat(StringFormat.GenericTypographic))
                     {
@@ -669,9 +692,10 @@ namespace DshCaptions
                     }
                     int limit = latest ? Math.Max(1, available / Body.Height) : 1;
                     height = Math.Min(Math.Min(height, Body.Height * limit), available);
-                    LabelText(g, s, Body, !latest ? t.Muted : (j == 0 ? t.Ink : t.Secondary),
-                        new Rectangle(x, y, w, height), true);
-                    y += height + Px(4);
+                    Color textInk = fill.IsEmpty ? (!latest ? t.Muted : (j == 0 ? t.Ink : t.Secondary)) : fill;
+                    LabelText(g, s, Body, textInk, new Rectangle(x, y, w, height), true,
+                        _config.meetingOutlineColor, stroke);
+                    y += height + lineGap;
                 }
                 y += Px(9);
             }
